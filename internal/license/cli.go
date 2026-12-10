@@ -25,6 +25,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 )
 
 // LicenseFileEnv license 文件路径的环境变量（与 conf 的 license.file 同义；
@@ -243,7 +245,7 @@ func parsePrivateKey(path string) (ed25519.PrivateKey, error) {
 	}
 	key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if err != nil {
-		return nil, fmt.Errorf("私钥解析失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "私钥解析失败")
 	}
 	priv, ok := key.(ed25519.PrivateKey)
 	if !ok {

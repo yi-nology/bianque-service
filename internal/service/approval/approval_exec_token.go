@@ -13,9 +13,10 @@ package approval
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/approvaltoken"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -52,7 +53,7 @@ func (s *ApprovalSvc) MintExecToken(ctx context.Context, approvalID, host string
 		return "", err
 	}
 	if a.Status != model.ApprovalApproved {
-		return "", fmt.Errorf("审批单 %s 状态 %s 不可签发执行凭据（须 approved）", approvalID, a.Status)
+		return "", ekiterrors.Newf("审批单 %s 状态 %s 不可签发执行凭据（须 approved）", approvalID, a.Status)
 	}
 	return signExecToken(s.secret, execTokenPayload{
 		ApprovalID: a.ApprovalID,

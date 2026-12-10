@@ -40,6 +40,8 @@ import (
 	"errors"
 	"fmt"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -68,7 +70,7 @@ func (s *InvocationStore) Plan(ctx context.Context, e invocation.Entry) error {
 		return errors.New("repo: 账目身份不完整（会话与调用 ID 不得为空）")
 	}
 	if !invocation.Known(e.State) {
-		return fmt.Errorf("repo: 账目状态不在内核词表内: %q", e.State)
+		return ekiterrors.Newf("repo: 账目状态不在内核词表内: %q", e.State)
 	}
 	return busyRetry(ctx, s.db, func(tx *gorm.DB) error {
 		row := model.Invocation{
@@ -85,7 +87,7 @@ func (s *InvocationStore) Plan(ctx context.Context, e invocation.Entry) error {
 		// 一条语句完成「首次登记」：冲突不做事，交给下面的回读判身份。
 		res := tx.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
 		if res.Error != nil {
-			return fmt.Errorf("repo: 账目落库失败: %w", res.Error)
+			return ekiterrors.Wrap(res.Error, "repo: 账目落库失败")
 		}
 		if res.RowsAffected > 0 {
 			return nil
@@ -114,7 +116,7 @@ func (s *InvocationStore) List(ctx context.Context, sessionID string) ([]invocat
 		Where("session_id = ?", sessionID).
 		Order("seq ASC").
 		Find(&rows).Error; err != nil {
-		return nil, fmt.Errorf("repo: 列账目失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "repo: 列账目失败")
 	}
 	out := make([]invocation.Entry, 0, len(rows))
 	for i := range rows {
@@ -148,7 +150,7 @@ func (s *InvocationStore) Advance(ctx context.Context, sessionID, callID string,
 					"reason": u.Reason,
 				})
 			if res.Error != nil {
-				return fmt.Errorf("repo: 账目推进失败: %w", res.Error)
+				return ekiterrors.Wrap(res.Error, "repo: 账目推进失败")
 			}
 			if res.RowsAffected > 0 {
 				cur, err := getInvocation(ctx, tx, sessionID, callID)
@@ -189,7 +191,7 @@ func getInvocation(ctx context.Context, q *gorm.DB, sessionID, callID string) (i
 		Limit(1).
 		Find(&row)
 	if res.Error != nil {
-		return invocation.Entry{}, fmt.Errorf("repo: 读账目失败: %w", res.Error)
+		return invocation.Entry{}, ekiterrors.Wrap(res.Error, "repo: 读账目失败")
 	}
 	if res.RowsAffected == 0 {
 		return invocation.Entry{}, fmt.Errorf("%w: session=%s call=%s",

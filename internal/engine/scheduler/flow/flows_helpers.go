@@ -6,10 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/adjudicate"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"sort"
 	"strings"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/adjudicate"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/oekit/concurrency/syncx"
 
@@ -94,7 +96,7 @@ func (e *Engine) OpenFlowStep(ctx context.Context, sess *model.Session, slug, la
 	step := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
 		Seq: 1, AgentSlug: slug, StepType: "readonly", Depth: 1, Status: stepCreated}
 	if err := repo.CreateStep(ctx, e.c.Deps().DB, step); err != nil {
-		return 0, fmt.Errorf("创建%s环节失败: %w", label, err)
+		return 0, ekiterrors.Wrapf(err, "创建%s环节失败", label)
 	}
 	// 启动迁移失败**留痕**（注释承诺过「留痕不致命」——此前是纯丢弃：声明与实现漂移，
 	// 批次五百四十五补上）。留痕不阻断本轮（环节行停在 created，终态兜底会把它收 failed

@@ -7,12 +7,13 @@
 package agents
 
 import (
-	"fmt"
 	"io/fs"
 	"maps"
 	"path"
 	"sort"
 	"strings"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"gopkg.in/yaml.v3"
 
@@ -69,11 +70,11 @@ func LoadMCPDecls(fsys fs.FS) (map[string]MCPDecl, []string, error) {
 			d := doc.Definition
 			switch {
 			case len(d.Command) > 0 && d.URL != "":
-				return fmt.Errorf("%s/%s: definition command 与 url 互斥（都配）", owner, f.Name())
+				return ekiterrors.Newf("%s/%s: definition command 与 url 互斥（都配）", owner, f.Name())
 			case len(d.Command) == 0 && d.URL == "":
-				return fmt.Errorf("%s/%s: definition command 与 url 都未配置", owner, f.Name())
+				return ekiterrors.Newf("%s/%s: definition command 与 url 都未配置", owner, f.Name())
 			case d.URL != "" && len(d.Credentials) > 0:
-				return fmt.Errorf("%s/%s: definition url 传输不支持凭证引用（密钥走 headers $ENV）", owner, f.Name())
+				return ekiterrors.Newf("%s/%s: definition url 传输不支持凭证引用（密钥走 headers $ENV）", owner, f.Name())
 			}
 			if _, dup := out[server]; dup {
 				// 包间同名：字典序首个生效（与 LoadToolManifests 一致）；_shared 只补缺

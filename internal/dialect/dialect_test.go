@@ -10,9 +10,10 @@ package dialect
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"testing"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/driver/postgres"
@@ -130,7 +131,7 @@ func TestIsUniqueViolationTypeBeatsText(t *testing.T) {
 func TestIsUniqueViolationWrappedKeepsType(t *testing.T) {
 	// 错误被 %w 包装后仍能取回类型面（errors.As 走链）。
 	inner := fakeCoder{code: 2067, msg: "boom"}
-	wrapped := fmt.Errorf("写入用户失败: %w", inner)
+	wrapped := ekiterrors.Wrapf(inner, "写入用户失败")
 	if !IsUniqueViolation(wrapped) {
 		t.Fatalf("包装后仍应判真: %v", wrapped)
 	}
@@ -151,7 +152,7 @@ func TestIsUniqueViolationGormxDedupSentinel(t *testing.T) {
 	if !IsUniqueViolation(gorm.ErrDuplicatedKey) {
 		t.Fatal("gorm.ErrDuplicatedKey 哨兵应判唯一冲突（收编增量）")
 	}
-	if !IsUniqueViolation(fmt.Errorf("wrapped: %w", gorm.ErrDuplicatedKey)) {
+	if !IsUniqueViolation(ekiterrors.Wrapf(gorm.ErrDuplicatedKey, "wrapped")) {
 		t.Fatal("包装后的哨兵应经 errors.Is 链命中")
 	}
 }

@@ -46,6 +46,8 @@ import (
 	"strings"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/yi-nology/gopkg/licensx"
 )
 
@@ -77,10 +79,10 @@ const PublicKeyB64 = "BdY0HaLXAJGrZpMJivsvoUB4xlZlyjazIZn2cltc4PQ="
 func PublicKey() (ed25519.PublicKey, error) {
 	raw, err := base64.StdEncoding.DecodeString(PublicKeyB64)
 	if err != nil {
-		return nil, fmt.Errorf("内置公钥不是合法 base64: %w", err)
+		return nil, ekiterrors.Wrap(err, "内置公钥不是合法 base64")
 	}
 	if len(raw) != ed25519.PublicKeySize {
-		return nil, fmt.Errorf("内置公钥长度非法: %d 字节（期望 %d）", len(raw), ed25519.PublicKeySize)
+		return nil, ekiterrors.Newf("内置公钥长度非法: %d 字节（期望 %d）", len(raw), ed25519.PublicKeySize)
 	}
 	return ed25519.PublicKey(raw), nil
 }
@@ -154,7 +156,7 @@ func (l License) MarshalJSON() ([]byte, error) {
 	}
 	payloadBytes, err := json.Marshal(l.payload())
 	if err != nil {
-		return nil, fmt.Errorf("license 载荷序列化失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "license 载荷序列化失败")
 	}
 	return json.Marshal(envelope{
 		Serial:    l.Serial,
@@ -180,7 +182,7 @@ func (l *License) UnmarshalJSON(b []byte) error {
 		}
 		var p payload
 		if err := json.Unmarshal(env.Payload, &p); err != nil {
-			return fmt.Errorf("license 载荷解析失败: %w", err)
+			return ekiterrors.Wrap(err, "license 载荷解析失败")
 		}
 		l.Serial = env.Serial
 		l.Edition, l.Customer = p.Edition, p.Customer
@@ -219,7 +221,7 @@ func Sign(l *License, priv ed25519.PrivateKey) error {
 	}
 	payloadBytes, err := json.Marshal(l.payload())
 	if err != nil {
-		return fmt.Errorf("签名载荷序列化失败: %w", err)
+		return ekiterrors.Wrap(err, "签名载荷序列化失败")
 	}
 	lx := &licensx.License{
 		Serial:    l.Serial,
@@ -247,7 +249,7 @@ func (l *License) Verify(pub ed25519.PublicKey) error {
 	}
 	payloadBytes, err := json.Marshal(l.payload())
 	if err != nil {
-		return fmt.Errorf("签名载荷序列化失败: %w", err)
+		return ekiterrors.Wrap(err, "签名载荷序列化失败")
 	}
 	lx := &licensx.License{
 		Serial:    l.Serial,
@@ -277,7 +279,7 @@ func (l *License) verifyLegacy(pub ed25519.PublicKey) error {
 	}
 	b, err := json.Marshal(l.payload())
 	if err != nil {
-		return fmt.Errorf("签名载荷序列化失败: %w", err)
+		return ekiterrors.Wrap(err, "签名载荷序列化失败")
 	}
 	if !ed25519.Verify(pub, b, sig) {
 		return fmt.Errorf("%w: 内容与签名不匹配（文件被改动，或公钥不是签发方那把）", ErrSignatureInvalid)

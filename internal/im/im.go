@@ -20,6 +20,8 @@ import (
 	"sync"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/oekit/concurrency/async"
 	ekitretry "github.com/oekit/concurrency/retry"
 	"gorm.io/gorm"
@@ -496,7 +498,7 @@ func (m *Manager) resolveBinding(ctx context.Context, msg InboundMessage, def Ch
 			if ierr != nil {
 				// 注入失败（排队满/超长/状态竞态/附件下载失败）不能吞——否则回投上一轮
 				// 陈旧报告冒充应答（审查 P1-1）。process 会以错误文本回投。
-				return nil, fmt.Errorf("追问投递失败: %w", ierr)
+				return nil, ekiterrors.Wrap(ierr, "追问投递失败")
 			}
 			return bind, nil
 		}
@@ -594,7 +596,7 @@ func (m *Manager) waitTerminal(ctx context.Context, sid string, ch Channel, msg 
 		return false, nil
 	})
 	if errors.Is(err, ekitretry.ErrTimeout) {
-		return "", "", fmt.Errorf("等待终态超时")
+		return "", "", ekiterrors.New("等待终态超时")
 	}
 	if err != nil {
 		return "", "", err

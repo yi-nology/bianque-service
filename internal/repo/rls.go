@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"git.enjoye.top/enjoydream/bianque/internal/tenantpolicy"
 	"gorm.io/gorm"
 )
@@ -95,7 +97,7 @@ func adminValue(isAdmin bool) string {
 // NULLIF 归一 ⇒ 两种形态行为一致（见 tenantpolicy 包注释）。
 func SetTenantContext(ctx context.Context, tx *gorm.DB, tc TenantContext) error {
 	if tx == nil {
-		return fmt.Errorf("设置租户上下文失败: 事务句柄为空")
+		return ekiterrors.New("设置租户上下文失败: 事务句柄为空")
 	}
 	if !isPostgres(tx) {
 		return nil
@@ -109,7 +111,7 @@ func SetTenantContext(ctx context.Context, tx *gorm.DB, tc TenantContext) error 
 	for _, s := range sets {
 		var got string
 		if err := tx.WithContext(ctx).Raw("SELECT set_config(?, ?, true)", s.name, s.value).Scan(&got).Error; err != nil {
-			return fmt.Errorf("设置租户上下文 %s 失败: %w", s.name, err)
+			return ekiterrors.Wrapf(err, "设置租户上下文 %s 失败", s.name)
 		}
 	}
 	return nil
@@ -130,7 +132,7 @@ func clearTenantContext(ctx context.Context, tx *gorm.DB) error {
 	} {
 		var got string
 		if err := tx.WithContext(ctx).Raw("SELECT set_config(?, ?, true)", name, "").Scan(&got).Error; err != nil {
-			return fmt.Errorf("清空租户上下文 %s 失败: %w", name, err)
+			return ekiterrors.Wrapf(err, "清空租户上下文 %s 失败", name)
 		}
 	}
 	return nil
@@ -145,7 +147,7 @@ func clearTenantContext(ctx context.Context, tx *gorm.DB) error {
 // （未启用策略时无行为变化）。
 func InTenantContext(ctx context.Context, db *gorm.DB, tc TenantContext, fn func(tx *gorm.DB) error) error {
 	if db == nil {
-		return fmt.Errorf("租户上下文事务失败: 数据库句柄为空")
+		return ekiterrors.New("租户上下文事务失败: 数据库句柄为空")
 	}
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := SetTenantContext(ctx, tx, tc); err != nil {
@@ -170,7 +172,7 @@ func TenantScopedTables(ctx context.Context, db *gorm.DB) ([]string, error) {
 		 WHERE table_schema = current_schema() AND column_name = 'team_id'
 		 ORDER BY table_name`).Scan(&tables).Error
 	if err != nil {
-		return nil, fmt.Errorf("发现租户表失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "发现租户表失败")
 	}
 	return tables, nil
 }
@@ -182,7 +184,7 @@ func rlsTableExists(ctx context.Context, db *gorm.DB, table string) (bool, error
 		`SELECT count(*) FROM information_schema.tables
 		 WHERE table_schema = current_schema() AND table_name = ?`, table).Scan(&n).Error
 	if err != nil {
-		return false, fmt.Errorf("探测表 %s 失败: %w", table, err)
+		return false, ekiterrors.Wrapf(err, "探测表 %s 失败", table)
 	}
 	return n > 0, nil
 }
@@ -252,7 +254,7 @@ func InstallTenantPolicies(ctx context.Context, db *gorm.DB) ([]string, error) {
 				stmt = rlsAlterPolicySQL(p.Table, st.name, readExpr)
 			}
 			if err := db.WithContext(ctx).Exec(stmt).Error; err != nil {
-				return nil, fmt.Errorf("安装策略 %s 失败: %w", st.name, err)
+				return nil, ekiterrors.Wrapf(err, "安装策略 %s 失败", st.name)
 			}
 		}
 		installed = append(installed, p.Table)
@@ -267,7 +269,7 @@ func rlsPolicyExists(ctx context.Context, db *gorm.DB, table, policy string) (bo
 		`SELECT count(*) FROM pg_policies WHERE schemaname = current_schema() AND tablename = ? AND policyname = ?`,
 		table, policy).Scan(&n).Error
 	if err != nil {
-		return false, fmt.Errorf("探测策略 %s 失败: %w", policy, err)
+		return false, ekiterrors.Wrapf(err, "探测策略 %s 失败", policy)
 	}
 	return n > 0, nil
 }
@@ -304,7 +306,7 @@ func EnableTenantRLS(ctx context.Context, db *gorm.DB) ([]string, error) {
 		return nil, err
 	}
 	if st.RoleSuperuser || st.RoleBypassRLS {
-		return nil, fmt.Errorf(
+		return nil, ekiterrors.Newf(
 			"拒绝启用：当前角色 %q %s ⇒ 永远绕过行级安全（启用后策略一条都不生效，"+
 				"属'以为有防护其实没有'的剧场）；请改用非 superuser、无 BYPASSRLS 的应用角色",
 			st.Role, bypassReason(st))
@@ -317,7 +319,7 @@ func EnableTenantRLS(ctx context.Context, db *gorm.DB) ([]string, error) {
 			fmt.Sprintf("ALTER TABLE %s FORCE ROW LEVEL SECURITY", ident),
 		} {
 			if err := db.WithContext(ctx).Exec(stmt).Error; err != nil {
-				return nil, fmt.Errorf("启用 RLS（%s）失败: %w", t, err)
+				return nil, ekiterrors.Wrapf(err, "启用 RLS（%s）失败", t)
 			}
 		}
 		enabled = append(enabled, t)
@@ -338,7 +340,7 @@ func DisableTenantRLS(ctx context.Context, db *gorm.DB) ([]string, error) {
 	for _, t := range st.RegisteredTables {
 		stmt := fmt.Sprintf("ALTER TABLE %s DISABLE ROW LEVEL SECURITY", tenantpolicy.QuoteIdent(t))
 		if err := db.WithContext(ctx).Exec(stmt).Error; err != nil {
-			return nil, fmt.Errorf("停用 RLS（%s）失败: %w", t, err)
+			return nil, ekiterrors.Wrapf(err, "停用 RLS（%s）失败", t)
 		}
 		disabled = append(disabled, t)
 	}
@@ -388,7 +390,7 @@ func InspectTenantRLS(ctx context.Context, db *gorm.DB) (TenantRLSStatus, error)
 	if err := db.WithContext(ctx).Raw(
 		`SELECT current_user AS role, r.rolsuper AS rol_superuser, r.rolbypassrls AS rol_bypassrls
 		 FROM pg_roles r WHERE r.rolname = current_user`).Scan(&ri).Error; err != nil {
-		return st, fmt.Errorf("探测当前角色失败: %w", err)
+		return st, ekiterrors.Wrap(err, "探测当前角色失败")
 	}
 	st.Role = ri.Role
 	st.RoleSuperuser = ri.RolSuperuser
@@ -415,7 +417,7 @@ func InspectTenantRLS(ctx context.Context, db *gorm.DB) (TenantRLSStatus, error)
 	var installed []string
 	if err := db.WithContext(ctx).Raw(
 		`SELECT DISTINCT tablename FROM pg_policies WHERE schemaname = current_schema()`).Scan(&installed).Error; err != nil {
-		return st, fmt.Errorf("读取策略清单失败: %w", err)
+		return st, ekiterrors.Wrap(err, "读取策略清单失败")
 	}
 	have := map[string]bool{}
 	for _, t := range installed {
@@ -436,7 +438,7 @@ func InspectTenantRLS(ctx context.Context, db *gorm.DB) (TenantRLSStatus, error)
 		        c.relforcerowsecurity AS relforcerowsecurity
 		 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 		 WHERE n.nspname = current_schema() AND c.relkind = 'r'`).Scan(&states).Error; err != nil {
-		return st, fmt.Errorf("读取 RLS 开关失败: %w", err)
+		return st, ekiterrors.Wrap(err, "读取 RLS 开关失败")
 	}
 	for _, s := range states {
 		if !registered[s.Relname] {

@@ -41,9 +41,10 @@ package flow
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 	"time"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/oekit/pkg/encoding"
 	"github.com/yi-nology/goagent-kernel/checkpoint"
@@ -95,11 +96,11 @@ type wfMemBinder struct {
 func (b *wfMemBinder) Bind(g *workflow.Graph) (wfengine.App, error) {
 	eng, err := workflow.New(workflow.Config{Store: b.store}, g)
 	if err != nil {
-		return nil, fmt.Errorf("wfengine: 装配执行器失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "wfengine: 装配执行器失败")
 	}
 	owner, err := workflow.NewRunOwner(eng, b.gate, workflow.RunOwnerOptions{TTL: b.ttl})
 	if err != nil {
-		return nil, fmt.Errorf("wfengine: 装配所有权闸失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "wfengine: 装配所有权闸失败")
 	}
 	return owner, nil
 }
@@ -117,14 +118,14 @@ func (e *Engine) wfBinderLazy(d *contract.Deps) (wfengine.Binder, error) {
 	e.wfOnce.Do(func() {
 		gate, err := workflow.MemoryRunGate("bianque-flow")
 		if err != nil {
-			e.wfErr = fmt.Errorf("wfengine: 装配内存所有权闸失败: %w", err)
+			e.wfErr = ekiterrors.Wrap(err, "wfengine: 装配内存所有权闸失败")
 			return
 		}
 		b := &wfMemBinder{gate: gate, ttl: wfOwnershipTTL}
 		switch strings.TrimSpace(strings.ToLower(d.ChainWFStore)) {
 		case "mysql":
 			if d.DB == nil {
-				e.wfErr = fmt.Errorf("wfengine: wf_store=mysql 但宿主未给 DB（静默回落内存会把「以为已持久化」变成最坏的静默降级）")
+				e.wfErr = ekiterrors.New("wfengine: wf_store=mysql 但宿主未给 DB（静默回落内存会把「以为已持久化」变成最坏的静默降级）")
 				return
 			}
 			// 复用批714 的 kernel StoreCAS GORM 实现（bq_engine_snapshot，
@@ -297,7 +298,7 @@ func marshalWFReport(rep any) (string, error) {
 	}
 	b, err := json.Marshal(rep)
 	if err != nil {
-		return "", fmt.Errorf("wfengine: 报告序列化失败: %w", err)
+		return "", ekiterrors.Wrap(err, "wfengine: 报告序列化失败")
 	}
 	return string(b), nil
 }
@@ -309,11 +310,11 @@ func reportToMap(rep any) (map[string]any, error) {
 	}
 	b, err := json.Marshal(rep)
 	if err != nil {
-		return nil, fmt.Errorf("wfengine: 报告序列化失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "wfengine: 报告序列化失败")
 	}
 	var m map[string]any
 	if err := json.Unmarshal(b, &m); err != nil {
-		return nil, fmt.Errorf("wfengine: 报告反序列化失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "wfengine: 报告反序列化失败")
 	}
 	return m, nil
 }

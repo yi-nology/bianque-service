@@ -25,13 +25,14 @@ package plugin
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/logging"
@@ -139,13 +140,13 @@ func (s *PluginSvc) Rollback(ctx context.Context, name, operator string) (*Plugi
 		return nil, err
 	}
 	if row == nil {
-		return nil, fmt.Errorf("插件 %s 未登记", name)
+		return nil, ekiterrors.Newf("插件 %s 未登记", name)
 	}
 	trashDir := filepath.Join(s.expertsDir, "_trash")
 	entries, err := os.ReadDir(trashDir)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("插件 %s 无历史版本可回滚", name)
+			return nil, ekiterrors.Newf("插件 %s 无历史版本可回滚", name)
 		}
 		return nil, err
 	}
@@ -163,7 +164,7 @@ func (s *PluginSvc) Rollback(ctx context.Context, name, operator string) (*Plugi
 		}
 	}
 	if best == "" {
-		return nil, fmt.Errorf("插件 %s 无历史版本可回滚", name)
+		return nil, ekiterrors.Newf("插件 %s 无历史版本可回滚", name)
 	}
 	src := filepath.Join(trashDir, best)
 	target := filepath.Join(s.expertsDir, name)
@@ -174,13 +175,13 @@ func (s *PluginSvc) Rollback(ctx context.Context, name, operator string) (*Plugi
 	// 当前版本先退场（回滚亦可再回滚）。
 	if _, serr := os.Stat(target); serr == nil {
 		if err := os.Rename(target, cur); err != nil {
-			return nil, fmt.Errorf("当前版本移出失败: %w", err)
+			return nil, ekiterrors.Wrap(err, "当前版本移出失败")
 		}
 	}
 	// 历史版本换回原位。
 	if err := os.Rename(src, target); err != nil {
 		_ = os.Rename(cur, target) // 还原当前版本
-		return nil, fmt.Errorf("历史版本换回失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "历史版本换回失败")
 	}
 	// reload：校验矩阵不通过 ⇒ 双向还原（旧版本退回 _trash，当前版本换回）。
 	if err := s.reloadStrict(ctx); err != nil {
@@ -223,10 +224,10 @@ func verifyFingerprint(packDir, expected string) error {
 	}
 	actual, err := fileFingerprint(filepath.Join(packDir, "pack.yaml"))
 	if err != nil {
-		return fmt.Errorf("读取包内容指纹: %w", err)
+		return ekiterrors.Wrap(err, "读取包内容指纹")
 	}
 	if !strings.EqualFold(expected, actual) {
-		return fmt.Errorf("包内容指纹不符（期望 %s，实得 %s）——供应链完整性校验未过", expected, actual)
+		return ekiterrors.Newf("包内容指纹不符（期望 %s，实得 %s）——供应链完整性校验未过", expected, actual)
 	}
 	return nil
 }
@@ -244,10 +245,10 @@ func verifyFingerprint(packDir, expected string) error {
 func verifyAPIVersion(name, packDir string) error {
 	head, err := readPackHead(packDir)
 	if err != nil {
-		return fmt.Errorf("包 %s 版本门禁不可核验: %w", name, err)
+		return ekiterrors.Wrapf(err, "包 %s 版本门禁不可核验", name)
 	}
 	if head.APIVersion != agents.PackAPIVersion {
-		return fmt.Errorf("包 %s pack.yaml api_version=%d 与平台契约 %d 不兼容（须升/降级包或平台）",
+		return ekiterrors.Newf("包 %s pack.yaml api_version=%d 与平台契约 %d 不兼容（须升/降级包或平台）",
 			name, head.APIVersion, agents.PackAPIVersion)
 	}
 	return nil

@@ -29,6 +29,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 )
 
 // scanRoots 判据面：只有这些子树里的代码会发布事件。
@@ -57,11 +59,11 @@ func ParseAllowlist(text string) ([]Entry, error) {
 		}
 		parts := strings.Split(line, "\t")
 		if len(parts) < 2 {
-			return nil, fmt.Errorf("第 %d 行格式错误（应为 路径<TAB>计数<TAB>理由）: %q", i+1, line)
+			return nil, ekiterrors.Newf("第 %d 行格式错误（应为 路径<TAB>计数<TAB>理由）: %q", i+1, line)
 		}
 		n, err := strconv.Atoi(strings.TrimSpace(parts[1]))
 		if err != nil || n < 1 {
-			return nil, fmt.Errorf("第 %d 行计数非法: %q", i+1, parts[1])
+			return nil, ekiterrors.Newf("第 %d 行计数非法: %q", i+1, parts[1])
 		}
 		e := Entry{Path: filepath.ToSlash(strings.TrimSpace(parts[0])), Count: n}
 		if len(parts) > 2 {

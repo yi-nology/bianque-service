@@ -22,6 +22,8 @@ import (
 	"sync"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/oekit/pkg/encoding"
 	"gopkg.in/yaml.v3"
 	"gorm.io/gorm"
@@ -35,7 +37,7 @@ import (
 )
 
 // ErrCorePlugin core 包保护（不可卸载/禁用）。
-var ErrCorePlugin = fmt.Errorf("core 包不可卸载或禁用（治理铁律）")
+var ErrCorePlugin = ekiterrors.New("core 包不可卸载或禁用（治理铁律）")
 
 // pluginNameRe 包名法度（对齐 ZCode plugin name：小写字母数字开头，[a-z0-9._-]）。
 var pluginNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,127}$`)
@@ -345,7 +347,7 @@ func (s *PluginSvc) installFrom(ctx context.Context, src, srcLabel, expectedFing
 	// allowMissingDeps=true ⇒ 强制装（审计留痕被跳过的前提）。
 	if missing := s.missingDependencies(staged, allowMissingDeps); len(missing) > 0 {
 		_ = os.RemoveAll(staged)
-		return nil, fmt.Errorf("包 %s 的环境前提未满足：%s（确认要强制安装请带 allow_missing_deps）", name, strings.Join(missing, "；"))
+		return nil, ekiterrors.Newf("包 %s 的环境前提未满足：%s（确认要强制安装请带 allow_missing_deps）", name, strings.Join(missing, "；"))
 	}
 	// 依赖闭包+环检测（批598 B）：存在性检查之后的第二层——技能→提供包→传递闭包。
 	// 判定面缺席（depCheck 未装配）⇒ 同款纪律放行（加强面不堵死安装流）。
@@ -371,17 +373,17 @@ func (s *PluginSvc) installFrom(ctx context.Context, src, srcLabel, expectedFing
 	// 并说清带进来的是什么——「装包 = 放开一批工具」是必须知情同意的动作。
 	if surface := s.stagedToolSurface(staged); surface != nil && len(surface.Destructive) > 0 && !allowDestructiveTools {
 		_ = os.RemoveAll(staged)
-		return nil, fmt.Errorf("包 %s 带入变更面（破坏性）工具授权：%s（确认要安装请带 allow_destructive_tools）",
+		return nil, ekiterrors.Newf("包 %s 带入变更面（破坏性）工具授权：%s（确认要安装请带 allow_destructive_tools）",
 			name, strings.Join(surface.Destructive, "、"))
 	}
 	target := filepath.Join(s.expertsDir, name)
 	if _, err := os.Stat(target); err == nil {
 		_ = os.RemoveAll(staged)
-		return nil, fmt.Errorf("插件 %s 已存在（升级请用 upgrade）", name)
+		return nil, ekiterrors.Newf("插件 %s 已存在（升级请用 upgrade）", name)
 	}
 	if err := os.Rename(staged, target); err != nil {
 		_ = os.RemoveAll(staged)
-		return nil, fmt.Errorf("激活失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "激活失败")
 	}
 	if err := s.reloadStrict(ctx); err != nil {
 		_ = os.RemoveAll(target) // 回滚：新包目录撤出（校验矩阵拒绝，旧视图持续服务）
@@ -425,7 +427,7 @@ func (s *PluginSvc) upgradeFrom(ctx context.Context, name, src, srcLabel, expect
 		return nil, err
 	}
 	if row == nil {
-		return nil, fmt.Errorf("插件 %s 未登记（安装请用 install）", name)
+		return nil, ekiterrors.Newf("插件 %s 未登记（安装请用 install）", name)
 	}
 	newName, staged, err := s.stagePack(ctx, src)
 	if err != nil {
@@ -442,7 +444,7 @@ func (s *PluginSvc) upgradeFrom(ctx context.Context, name, src, srcLabel, expect
 	}
 	if missing := s.missingDependencies(staged, allowMissingDeps); len(missing) > 0 {
 		_ = os.RemoveAll(staged)
-		return nil, fmt.Errorf("包 %s 的环境前提未满足：%s（确认要强制升级请带 allow_missing_deps）", name, strings.Join(missing, "；"))
+		return nil, ekiterrors.Newf("包 %s 的环境前提未满足：%s（确认要强制升级请带 allow_missing_deps）", name, strings.Join(missing, "；"))
 	}
 	// 依赖闭包+环检测（批598 B）：同 Install——存在性检查之后的第二层；
 	// allowMissingDeps=true ⇒ 跳过但审计留痕（语义定案见 dependency.go 头注）。
@@ -465,12 +467,12 @@ func (s *PluginSvc) upgradeFrom(ctx context.Context, name, src, srcLabel, expect
 	// 供应链闸（批次四百四十三）：同 Install——升级同样可能带入变更面工具授权。
 	if surface := s.stagedToolSurface(staged); surface != nil && len(surface.Destructive) > 0 && !allowDestructiveTools {
 		_ = os.RemoveAll(staged)
-		return nil, fmt.Errorf("包 %s 带入变更面（破坏性）工具授权：%s（确认要升级请带 allow_destructive_tools）",
+		return nil, ekiterrors.Newf("包 %s 带入变更面（破坏性）工具授权：%s（确认要升级请带 allow_destructive_tools）",
 			name, strings.Join(surface.Destructive, "、"))
 	}
 	if newName != name {
 		_ = os.RemoveAll(staged)
-		return nil, fmt.Errorf("bundle 包名 %s 与目标 %s 不一致", newName, name)
+		return nil, ekiterrors.Newf("bundle 包名 %s 与目标 %s 不一致", newName, name)
 	}
 	takeover := false
 	if row.Source != agents.PackSourceMarket {
@@ -488,11 +490,11 @@ func (s *PluginSvc) upgradeFrom(ctx context.Context, name, src, srcLabel, expect
 	}
 	if err := os.Rename(target, trash); err != nil {
 		_ = os.RemoveAll(staged)
-		return nil, fmt.Errorf("旧版移出失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "旧版移出失败")
 	}
 	if err := os.Rename(staged, target); err != nil {
 		_ = os.Rename(trash, target) // 还原旧版再报错
-		return nil, fmt.Errorf("激活失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "激活失败")
 	}
 	if err := s.reloadStrict(ctx); err != nil {
 		_ = os.RemoveAll(target)
@@ -534,7 +536,7 @@ func (s *PluginSvc) Uninstall(ctx context.Context, name, operator string) error 
 		return err
 	}
 	if row == nil {
-		return fmt.Errorf("插件 %s 未登记", name)
+		return ekiterrors.Newf("插件 %s 未登记", name)
 	}
 	if row.Source != agents.PackSourceMarket {
 		return ErrCorePlugin
@@ -545,7 +547,7 @@ func (s *PluginSvc) Uninstall(ctx context.Context, name, operator string) error 
 		return err
 	}
 	if err := os.Rename(target, trash); err != nil {
-		return fmt.Errorf("包目录移出失败: %w", err)
+		return ekiterrors.Wrap(err, "包目录移出失败")
 	}
 	if err := s.reloadStrict(ctx); err != nil {
 		_ = os.Rename(trash, target) // 回滚
@@ -578,7 +580,7 @@ func (s *PluginSvc) SetEnabled(ctx context.Context, name string, enabled bool, o
 		return err
 	}
 	if row == nil {
-		return fmt.Errorf("插件 %s 未登记", name)
+		return ekiterrors.Newf("插件 %s 未登记", name)
 	}
 	if !enabled && row.Source == agents.PackSourceCore {
 		return ErrCorePlugin
@@ -632,7 +634,7 @@ func (s *PluginSvc) stagePack(ctx context.Context, src string) (string, string, 
 	_ = ctx
 	info, err := os.Stat(src)
 	if err != nil {
-		return "", "", fmt.Errorf("读取 bundle: %w", err)
+		return "", "", ekiterrors.Wrap(err, "读取 bundle")
 	}
 	stagingRoot := filepath.Join(s.expertsDir, "_staging")
 	if err := os.MkdirAll(stagingRoot, 0o755); err != nil {
@@ -654,7 +656,7 @@ func (s *PluginSvc) stagePack(ctx context.Context, src string) (string, string, 
 				}
 			}
 			if found == "" {
-				return "", "", fmt.Errorf("bundle 缺 pack.yaml（顶或单层包目录）")
+				return "", "", ekiterrors.New("bundle 缺 pack.yaml（顶或单层包目录）")
 			}
 			src = filepath.Join(src, found)
 		}
@@ -682,7 +684,7 @@ func (s *PluginSvc) stagePack(ctx context.Context, src string) (string, string, 
 		}
 		if packDir == staged {
 			_ = os.RemoveAll(staged)
-			return "", "", fmt.Errorf("bundle 内未找到 pack.yaml")
+			return "", "", ekiterrors.New("bundle 内未找到 pack.yaml")
 		}
 		// 单层包目录提升（批次一百四十七，清一百四十挂账）：内层包目录提为 staged 本体
 		// ——此前返回嵌套路径，install 管线 rename 内层后空 bundle-<ts> 父目录永久残留
@@ -690,12 +692,12 @@ func (s *PluginSvc) stagePack(ctx context.Context, src string) (string, string, 
 		lift := staged + "-lift"
 		if err := os.Rename(staged, lift); err != nil {
 			_ = os.RemoveAll(staged)
-			return "", "", fmt.Errorf("提升包目录: %w", err)
+			return "", "", ekiterrors.Wrap(err, "提升包目录")
 		}
 		inner := filepath.Join(lift, filepath.Base(packDir)) // packDir 随整体搬迁后在 lift 下
 		if err := os.Rename(inner, staged); err != nil {
 			_ = os.Rename(lift, staged) // 回滚还原，按错误收敛
-			return "", "", fmt.Errorf("提升包目录: %w", err)
+			return "", "", ekiterrors.Wrap(err, "提升包目录")
 		}
 		_ = os.RemoveAll(lift)
 		packDir = staged
@@ -714,20 +716,20 @@ func (s *PluginSvc) stagePack(ctx context.Context, src string) (string, string, 
 func (s *PluginSvc) readPackName(packDir string) (string, error) {
 	raw, err := os.ReadFile(filepath.Join(packDir, "pack.yaml"))
 	if err != nil {
-		return "", fmt.Errorf("读取 pack.yaml: %w", err)
+		return "", ekiterrors.Wrap(err, "读取 pack.yaml")
 	}
 	var mf struct {
 		Name string `yaml:"name"`
 	}
 	if err := yaml.Unmarshal(raw, &mf); err != nil {
-		return "", fmt.Errorf("pack.yaml 解析: %w", err)
+		return "", ekiterrors.Wrap(err, "pack.yaml 解析")
 	}
 	name := mf.Name
 	if name == "" {
 		name = filepath.Base(packDir)
 	}
 	if !pluginNameRe.MatchString(name) || name == "_trash" || name == "_staging" {
-		return "", fmt.Errorf("包名非法: %q", name)
+		return "", ekiterrors.Newf("包名非法: %q", name)
 	}
 	if existing, err := repo.GetPlugin(context.Background(), s.db, name); err == nil && existing != nil &&
 		existing.Source == agents.PackSourceCore {
@@ -735,7 +737,7 @@ func (s *PluginSvc) readPackName(packDir string) (string, error) {
 		// 标记）时放行同名——与 core 等位的社区版经 Upgrade 原位接管；Install 路径
 		// 仍有「目录已存在」闸门兜底，不会出现遮蔽式双装。
 		if _, perr := os.Stat(filepath.Join(packDir, "provenance.json")); perr != nil {
-			return "", fmt.Errorf("包名 %s 与 core 包冲突（不可遮蔽平台包）", name)
+			return "", ekiterrors.Newf("包名 %s 与 core 包冲突（不可遮蔽平台包）", name)
 		}
 	}
 	return name, nil
@@ -758,7 +760,7 @@ func (s *PluginSvc) register(ctx context.Context, name, source, packDir, operato
 // reloadStrict reload 失败即错误（安装/启停语义；调用方负责回滚副作用）。
 func (s *PluginSvc) reloadStrict(ctx context.Context) error {
 	if s.reload == nil {
-		return fmt.Errorf("reload 钩子未装配")
+		return ekiterrors.New("reload 钩子未装配")
 	}
 	return s.reload(ctx)
 }
@@ -774,7 +776,7 @@ func (s *PluginSvc) viewOf(ctx context.Context, name string) (*PluginAdminView, 
 			return &rows[i], nil
 		}
 	}
-	return nil, fmt.Errorf("插件 %s 视图缺失", name)
+	return nil, ekiterrors.Newf("插件 %s 视图缺失", name)
 }
 
 // readDerivedFrom provenance.json 的 derived_from 血缘。缺失/坏 JSON/字段不全 =
@@ -805,13 +807,13 @@ func copyDir(src, dst string) error { return fsutil.CopyDir(src, dst, nil) }
 func unzipPack(src, dst string) error {
 	zr, err := zip.OpenReader(src)
 	if err != nil {
-		return fmt.Errorf("打开 zip: %w", err)
+		return ekiterrors.Wrap(err, "打开 zip")
 	}
 	defer func() { _ = zr.Close() }()
 	for _, f := range zr.File {
 		name := f.Name
 		if strings.Contains(name, "..") || strings.HasPrefix(name, "/") {
-			return fmt.Errorf("zip 条目路径非法: %s", name)
+			return ekiterrors.Newf("zip 条目路径非法: %s", name)
 		}
 		target := filepath.Join(dst, filepath.FromSlash(name))
 		if f.FileInfo().IsDir() {

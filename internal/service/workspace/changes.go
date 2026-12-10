@@ -8,7 +8,7 @@
 package workspace
 
 import (
-	"fmt"
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/bianque/tools/workspacearchive"
 )
@@ -62,10 +62,10 @@ func (s *Svc) ListChanges(sessionID string) ([]Change, bool, error) {
 func (s *Svc) ReadChange(sessionID, ref string) (string, Change, error) {
 	root := s.archiveRootOf()
 	if root == "" {
-		return "", Change{}, fmt.Errorf("workspace: 改动归档能力未开启")
+		return "", Change{}, ekiterrors.New("workspace: 改动归档能力未开启")
 	}
 	if !workspacearchive.ValidRef(ref) {
-		return "", Change{}, fmt.Errorf("workspace: 非法归档引用")
+		return "", Change{}, ekiterrors.New("workspace: 非法归档引用")
 	}
 	content, meta, err := workspacearchive.Read(root, sessionID, ref)
 	if err != nil {

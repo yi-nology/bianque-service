@@ -15,11 +15,12 @@ package generalist
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"strings"
+
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/adjudicate"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
-	"strings"
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -69,7 +70,7 @@ func (g *Generalist) AdviceHandoffBase(ctx context.Context, sessionID string) *p
 // base 的证据/足迹前序合并——评估证据不因交接丢失）。
 func (g *Generalist) GeneralistHandoff(ctx context.Context, sess *model.Session, input string, base *protocol.Report) (*protocol.Report, error) {
 	if base == nil {
-		return nil, fmt.Errorf("交接缺少评估底稿")
+		return nil, ekiterrors.New("交接缺少评估底稿")
 	}
 	// plan 档执行出口（批次二百五十，spec dialog-zcode-alignment §1）：确认构式进场=对
 	// plan 档已认可方案补兑现执行，先切回 confirm 再提审（详见 SwitchPlanToConfirm）。
@@ -99,7 +100,7 @@ func (g *Generalist) SwitchPlanToConfirm(ctx context.Context, sess *model.Sessio
 		return nil
 	}
 	if err := repo.SetSessionPolicyMode(ctx, g.Deps().DB, sess.SessionID, string(policy.ModeConfirm)); err != nil {
-		return fmt.Errorf("plan 档切回 confirm 失败: %w", err)
+		return ekiterrors.Wrap(err, "plan 档切回 confirm 失败")
 	}
 	sess.PolicyMode = string(policy.ModeConfirm)
 	g.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventOperationAudited, "info", map[string]any{

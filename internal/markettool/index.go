@@ -28,6 +28,8 @@ import (
 	"strings"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/oekit/pkg/stringx"
 	"gopkg.in/yaml.v3"
 )
@@ -78,7 +80,7 @@ func readPackManifest(packDir string) (hubIndexEntry, error) {
 		UserConfig []map[string]any `yaml:"user_config"`
 	}
 	if err := yaml.Unmarshal(raw, &m); err != nil {
-		return hubIndexEntry{}, fmt.Errorf("pack.yaml 解析: %w", err)
+		return hubIndexEntry{}, ekiterrors.Wrap(err, "pack.yaml 解析")
 	}
 	if m.Name == "" {
 		m.Name = filepath.Base(packDir)
@@ -177,7 +179,7 @@ func loadHubIndex(bundle string) (hubIndex, error) {
 	}
 	var idx hubIndex
 	if err := json.Unmarshal(raw, &idx); err != nil {
-		return hubIndex{}, fmt.Errorf("index.json 解析: %w", err)
+		return hubIndex{}, ekiterrors.Wrap(err, "index.json 解析")
 	}
 	return idx, nil
 }
@@ -191,7 +193,7 @@ func hubEntries(bundle string) ([]hubIndexEntry, error) {
 		return nil, fmt.Errorf("%w: %w（确认 hub 仓根有 index.json，缺失时 hub 侧 `bq-markettool index-gen` 生成后提交）", ErrHubIndexUnavailable, err)
 	}
 	if len(idx.Packs) == 0 {
-		return nil, fmt.Errorf("hub 索引为空（hub 侧重跑 `bq-markettool index-gen` 后提交）")
+		return nil, ekiterrors.New("hub 索引为空（hub 侧重跑 `bq-markettool index-gen` 后提交）")
 	}
 	return idx.Packs, nil
 }
@@ -201,11 +203,11 @@ func cmdIndexGen(args []string) error {
 	hub := fs.String("hub", "", "bianque-hub 仓根目录（含 packs/）")
 	fs.Parse(args)
 	if *hub == "" {
-		return fmt.Errorf("--hub 必填（hub 仓根目录）")
+		return ekiterrors.New("--hub 必填（hub 仓根目录）")
 	}
 	packsDir := filepath.Join(*hub, "packs")
 	if !fileExists(packsDir) {
-		return fmt.Errorf("%s 不存在（--hub 应指向含 packs/ 的仓根）", packsDir)
+		return ekiterrors.Newf("%s 不存在（--hub 应指向含 packs/ 的仓根）", packsDir)
 	}
 	dirs, err := os.ReadDir(packsDir)
 	if err != nil {
@@ -229,7 +231,7 @@ func cmdIndexGen(args []string) error {
 		}
 	}
 	if len(idx.Packs) == 0 {
-		return fmt.Errorf("%s 下未发现任何包（缺 pack.yaml）", packsDir)
+		return ekiterrors.Newf("%s 下未发现任何包（缺 pack.yaml）", packsDir)
 	}
 	sort.Slice(idx.Packs, func(i, j int) bool { return idx.Packs[i].Name < idx.Packs[j].Name })
 	out, err := json.MarshalIndent(idx, "", "  ")
@@ -348,7 +350,7 @@ func cmdInfo(args []string) error {
 		fmt.Printf("未指定 --url：使用官方 hub 缺省来源 %s\n", hubURL)
 	}
 	if packName == "" {
-		return fmt.Errorf("包名必填（位置参或 --pack，如 info k8s-ops；--url 缺省走官方 hub 后可整仓检索 search）")
+		return ekiterrors.New("包名必填（位置参或 --pack，如 info k8s-ops；--url 缺省走官方 hub 后可整仓检索 search）")
 	}
 	bundle, cleanup, err := resolveBundle(hubURL, *ref)
 	if err != nil {
@@ -361,11 +363,11 @@ func cmdInfo(args []string) error {
 	}
 	entry, notes := scanPackEntry(packDir, "")
 	if entry.Name == "" {
-		return fmt.Errorf("包 %s 清单读取失败", packName)
+		return ekiterrors.Newf("包 %s 清单读取失败", packName)
 	}
 	experts, err := packExperts(packDir)
 	if err != nil {
-		return fmt.Errorf("专家枚举: %w", err)
+		return ekiterrors.Wrap(err, "专家枚举")
 	}
 	var creds []string
 	if raw, err := os.ReadFile(filepath.Join(packDir, "pack.yaml")); err == nil {
@@ -514,7 +516,7 @@ func apiAdminList(apiBase, token, user, pass string) ([]adminPlugin, error) {
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return nil, fmt.Errorf("插件登记面 %d：请提供有效凭据（--token 或 --user/--pass，须 admin；亦可 BQMT_TOKEN/BQMT_USER+BQMT_PASS 常设）", resp.StatusCode)
+		return nil, ekiterrors.Newf("插件登记面 %d：请提供有效凭据（--token 或 --user/--pass，须 admin；亦可 BQMT_TOKEN/BQMT_USER+BQMT_PASS 常设）", resp.StatusCode)
 	}
 	if resp.StatusCode/100 != 2 {
 		return nil, &apiError{status: resp.StatusCode, body: raw}
@@ -525,7 +527,7 @@ func apiAdminList(apiBase, token, user, pass string) ([]adminPlugin, error) {
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, fmt.Errorf("登记面响应解析: %w", err)
+		return nil, ekiterrors.Wrap(err, "登记面响应解析")
 	}
 	return out.Data.Plugins, nil
 }

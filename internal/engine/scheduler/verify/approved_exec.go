@@ -11,9 +11,10 @@ package verify
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 	"time"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"gorm.io/gorm"
 
@@ -207,7 +208,7 @@ func approvedStepsFromRow(ctx context.Context, db *gorm.DB, approvalID string) m
 // 原文），approve-what-you-execute 由工具侧强制。
 func (v *Verifier) BuildExecutor(ctx context.Context, sess *model.Session, approvalID string, plan *protocol.Report) (tool.InvokableTool, string, error) {
 	if plan == nil || plan.Recommendation == nil {
-		return nil, "", fmt.Errorf("方案为空或无执行建议")
+		return nil, "", ekiterrors.New("方案为空或无执行建议")
 	}
 	steps := plan.Recommendation.Steps.Std()
 	// mcp_tool 变更块：平台代调包声明写工具（不再走 ask-ops 命令通道）。
@@ -218,11 +219,11 @@ func (v *Verifier) BuildExecutor(ctx context.Context, sess *model.Session, appro
 	}
 	askTool, terr := v.Flow().ToolsForServer(ctx, "ask-ops", []string{"run_approved_command"})
 	if terr != nil {
-		return nil, "", fmt.Errorf("ask-ops run_approved_command 未装配（受审执行唯一通道，无凭据旁路；检查 ask-ops 包装与 server 配置）: %w", terr)
+		return nil, "", ekiterrors.Wrap(terr, "ask-ops run_approved_command 未装配（受审执行唯一通道，无凭据旁路；检查 ask-ops 包装与 server 配置）")
 	}
 	at, iok := askTool.(tool.InvokableTool)
 	if !iok {
-		return nil, "", fmt.Errorf("ask-ops run_approved_command 不是可调用工具")
+		return nil, "", ekiterrors.New("ask-ops run_approved_command 不是可调用工具")
 	}
 	toks := make([]string, 0, len(steps))
 	// 部分放行（批736）：审批行声明了步骤子集 ⇒ 只为放行步签发凭据，未放行位
@@ -236,7 +237,7 @@ func (v *Verifier) BuildExecutor(ctx context.Context, sess *model.Session, appro
 		}
 		tok, merr := v.Deps().Gate.MintExecToken(ctx, approvalID, sess.Host, []string{st})
 		if merr != nil {
-			return nil, "", fmt.Errorf("执行凭据签发失败: %w", merr)
+			return nil, "", ekiterrors.Wrap(merr, "执行凭据签发失败")
 		}
 		toks = append(toks, tok)
 	}
@@ -256,23 +257,23 @@ func (v *Verifier) buildMCPExecutor(ctx context.Context, _ *model.Session, appro
 	plan *protocol.Report, def *agents.ChangeDef) (tool.InvokableTool, string, error) {
 	steps := plan.Recommendation.Steps.Std()
 	if len(steps) != 1 {
-		return nil, "", fmt.Errorf("mcp_tool 变更块只允许单步动作（实际 %d 步）", len(steps))
+		return nil, "", ekiterrors.Newf("mcp_tool 变更块只允许单步动作（实际 %d 步）", len(steps))
 	}
 	step := strings.TrimSpace(steps[0])
 	server, toolName, _, err := parseMCPAction(step)
 	if err != nil {
-		return nil, "", fmt.Errorf("mcp_tool 动作非法: %w", err)
+		return nil, "", ekiterrors.Wrap(err, "mcp_tool 动作非法")
 	}
 	if server != def.Server || toolName != def.Tool {
-		return nil, "", fmt.Errorf("mcp_tool 动作 %s/%s 与变更块声明 %s/%s 不一致", server, toolName, def.Server, def.Tool)
+		return nil, "", ekiterrors.Newf("mcp_tool 动作 %s/%s 与变更块声明 %s/%s 不一致", server, toolName, def.Server, def.Tool)
 	}
 	bt, terr := v.Flow().ToolsForServer(ctx, def.Server, []string{def.Tool})
 	if terr != nil {
-		return nil, "", fmt.Errorf("MCP 写工具 %s/%s 未装配（检查 server 激活与包工具面）: %w", def.Server, def.Tool, terr)
+		return nil, "", ekiterrors.Wrapf(terr, "MCP 写工具 %s/%s 未装配（检查 server 激活与包工具面）", def.Server, def.Tool)
 	}
 	it, ok := bt.(tool.InvokableTool)
 	if !ok {
-		return nil, "", fmt.Errorf("MCP 写工具 %s/%s 不是可调用工具", def.Server, def.Tool)
+		return nil, "", ekiterrors.Newf("MCP 写工具 %s/%s 不是可调用工具", def.Server, def.Tool)
 	}
 	v.Logf("受审 MCP 工具执行: approval=%s change=%s tool=%s/%s", approvalID, def.Slug, def.Server, def.Tool)
 	timeout := contract.ExecTimeout(v.Deps())
@@ -322,19 +323,19 @@ func (a *approvedMCPTool) InvokableRun(ctx context.Context, args string, _ ...to
 func parseMCPAction(step string) (server, toolName, payload string, err error) {
 	rest, ok := strings.CutPrefix(strings.TrimSpace(step), "mcp:")
 	if !ok {
-		return "", "", "", fmt.Errorf("动作不是 mcp: 前缀")
+		return "", "", "", ekiterrors.New("动作不是 mcp: 前缀")
 	}
 	target, payload, ok := strings.Cut(rest, " ")
 	if !ok || strings.TrimSpace(payload) == "" {
-		return "", "", "", fmt.Errorf("动作缺参数 JSON")
+		return "", "", "", ekiterrors.New("动作缺参数 JSON")
 	}
 	server, toolName, ok = strings.Cut(target, "/")
 	if !ok || strings.TrimSpace(server) == "" || strings.TrimSpace(toolName) == "" {
-		return "", "", "", fmt.Errorf("动作缺 server/tool")
+		return "", "", "", ekiterrors.New("动作缺 server/tool")
 	}
 	var probe map[string]any
 	if json.Unmarshal([]byte(payload), &probe) != nil {
-		return "", "", "", fmt.Errorf("动作参数不是 JSON 对象")
+		return "", "", "", ekiterrors.New("动作参数不是 JSON 对象")
 	}
 	return server, toolName, payload, nil
 }
@@ -351,11 +352,11 @@ func (v *Verifier) ApplyCuratedChange(plan *protocol.Report) error {
 	ref := plan.Recommendation.ChangeRef
 	def, ok := v.Deps().Reg.Change(ref)
 	if !ok {
-		return fmt.Errorf("处方引用的变更块 %q 未安装（检查包安装与版本；编目清单见包 changes/ 目录）", ref)
+		return ekiterrors.Newf("处方引用的变更块 %q 未安装（检查包安装与版本；编目清单见包 changes/ 目录）", ref)
 	}
 	cmds, err := def.Render(plan.Recommendation.ChangeParams)
 	if err != nil {
-		return fmt.Errorf("变更块 %q 渲染失败: %w", ref, err)
+		return ekiterrors.Wrapf(err, "变更块 %q 渲染失败", ref)
 	}
 	plan.Recommendation.Steps = protocol.StringList(cmds)
 	plan.Recommendation.CuratedRisk = def.Risk

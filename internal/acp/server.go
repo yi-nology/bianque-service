@@ -19,11 +19,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"time"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	ekitretry "github.com/oekit/concurrency/retry"
 	gkacp "github.com/yi-nology/gopkg/acp"
@@ -79,7 +80,7 @@ func (h *httpHost) CreateSession(ctx context.Context, req gkacp.SessionRequest) 
 		return "", err
 	}
 	if out.Data.SessionID == "" {
-		return "", fmt.Errorf("响应缺 session_id")
+		return "", ekiterrors.New("响应缺 session_id")
 	}
 	return out.Data.SessionID, nil
 }
@@ -118,7 +119,7 @@ func (h *httpHost) WaitTerminal(ctx context.Context, sessionID string) (gkacp.Se
 	})
 	if err != nil {
 		if errors.Is(err, ekitretry.ErrTimeout) {
-			return gkacp.SessionResult{}, fmt.Errorf("等待会话终态超时（%s）", promptTimeout)
+			return gkacp.SessionResult{}, ekiterrors.Newf("等待会话终态超时（%s）", promptTimeout)
 		}
 		return gkacp.SessionResult{}, err
 	}
@@ -157,7 +158,7 @@ func (h *httpHost) postJSON(ctx context.Context, path string, body any, out any)
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 300 {
 		sb, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(sb)))
+		return ekiterrors.Newf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(sb)))
 	}
 	if out == nil {
 		_, _ = io.Copy(io.Discard, resp.Body)
@@ -179,7 +180,7 @@ func (h *httpHost) getJSON(ctx context.Context, path string, out any) error {
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 300 {
 		_, _ = io.Copy(io.Discard, resp.Body)
-		return fmt.Errorf("HTTP %d", resp.StatusCode)
+		return ekiterrors.Newf("HTTP %d", resp.StatusCode)
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
 }

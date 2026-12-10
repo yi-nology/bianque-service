@@ -22,6 +22,8 @@ import (
 	"strings"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/oekit/gormx"
 	"github.com/oekit/pkg/encoding"
 	"gorm.io/gorm"
@@ -126,13 +128,13 @@ func runMigrations(ctx context.Context, db *gorm.DB) error {
 		if ok {
 			want := MigrationChecksum(m.Version, m.Name)
 			if row.Checksum != want {
-				return fmt.Errorf("迁移 %d  checksum 漂移（账本 %s != 注册表 %s，name=%q）：注册表被改或账本被篡改，禁止启动",
+				return ekiterrors.Newf("迁移 %d  checksum 漂移（账本 %s != 注册表 %s，name=%q）：注册表被改或账本被篡改，禁止启动",
 					m.Version, row.Checksum, want, m.Name)
 			}
 			continue
 		}
 		if err := applyOne(ctx, db, m); err != nil {
-			return fmt.Errorf("迁移 %d(%s) 失败: %w", m.Version, m.Name, err)
+			return ekiterrors.Wrapf(err, "迁移 %d(%s) 失败", m.Version, m.Name)
 		}
 	}
 	return nil
@@ -165,7 +167,7 @@ func MigrateDown(ctx context.Context, db *gorm.DB) error {
 			versions = append(versions, v)
 		}
 		if len(versions) == 0 {
-			return fmt.Errorf("账本为空，无可回退")
+			return ekiterrors.New("账本为空，无可回退")
 		}
 		sort.Sort(sort.Reverse(sort.IntSlice(versions)))
 		top := versions[0]
@@ -177,10 +179,10 @@ func MigrateDown(ctx context.Context, db *gorm.DB) error {
 			}
 		}
 		if m == nil {
-			return fmt.Errorf("账本版本 %d 不在注册表（注册表被裁剪？）——人工核对后删账本行", top)
+			return ekiterrors.Newf("账本版本 %d 不在注册表（注册表被裁剪？）——人工核对后删账本行", top)
 		}
 		if m.Down == nil {
-			return fmt.Errorf("迁移 %d(%s) 不可逆（Down=nil）——回滚走备份还原，见 docs/UPGRADE_ROLLBACK_RUNBOOK.md", top, m.Name)
+			return ekiterrors.Newf("迁移 %d(%s) 不可逆（Down=nil）——回滚走备份还原，见 docs/UPGRADE_ROLLBACK_RUNBOOK.md", top, m.Name)
 		}
 		return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			if err := m.Down(ctx, tx); err != nil {
@@ -260,7 +262,7 @@ func withMigrateLock(ctx context.Context, db *gorm.DB, fn func(context.Context, 
 	if err := gormx.RunWithAdvisoryLock(ctx, db, migrateLockKey, func(tx *gorm.DB) error {
 		return fn(ctx, tx)
 	}); err != nil {
-		return fmt.Errorf("迁移咨询锁: %w", err)
+		return ekiterrors.Wrap(err, "迁移咨询锁")
 	}
 	return nil
 }
@@ -701,7 +703,7 @@ func unifyCreatedByToCreator(ctx context.Context, db *gorm.DB) error {
 				return err
 			}
 		default:
-			return fmt.Errorf("迁移0006: %s 表在而两列全无，schema 漂移", tbl)
+			return ekiterrors.Newf("迁移0006: %s 表在而两列全无，schema 漂移", tbl)
 		}
 	}
 	return nil
@@ -730,7 +732,7 @@ func splitCreatorToCreatedBy(ctx context.Context, db *gorm.DB) error {
 		}
 		switch {
 		case hasOld && hasNew:
-			return fmt.Errorf("迁移0006-down: %s 两列并存，schema 漂移", tbl)
+			return ekiterrors.Newf("迁移0006-down: %s 两列并存，schema 漂移", tbl)
 		case hasOld:
 			continue // 已是旧形态，幂等跳过
 		case hasNew:
@@ -739,7 +741,7 @@ func splitCreatorToCreatedBy(ctx context.Context, db *gorm.DB) error {
 				return err
 			}
 		default:
-			return fmt.Errorf("迁移0006-down: %s 表在而两列全无", tbl)
+			return ekiterrors.Newf("迁移0006-down: %s 表在而两列全无", tbl)
 		}
 	}
 	return nil

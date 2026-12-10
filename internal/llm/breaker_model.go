@@ -21,9 +21,10 @@ package llm
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sync"
 	"time"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
@@ -140,11 +141,11 @@ func NewBreakerModel(inner einomodel.BaseChatModel, name string, trip int, coold
 func (m *BreakerModel) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
 	iw, ok := m.inner.(einomodel.ToolCallingChatModel)
 	if !ok {
-		return nil, fmt.Errorf("llm: breaker 内层模型 %s 不支持工具绑定（ToolCallingChatModel）", m.name)
+		return nil, ekiterrors.Newf("llm: breaker 内层模型 %s 不支持工具绑定（ToolCallingChatModel）", m.name)
 	}
 	w, err := iw.WithTools(tools)
 	if err != nil {
-		return nil, fmt.Errorf("llm: breaker 内层模型 %s 绑定工具失败: %w", m.name, err)
+		return nil, ekiterrors.Wrapf(err, "llm: breaker 内层模型 %s 绑定工具失败", m.name)
 	}
 	return &BreakerModel{inner: w, name: m.name, st: m.st, OnOpen: m.OnOpen}, nil
 }
@@ -156,7 +157,7 @@ func (m *BreakerModel) allowGate(ctx context.Context) (breaker.Promise, uint64, 
 		return p, gen, nil
 	}
 	if errors.Is(err, breaker.ErrCircuitOpen) {
-		return nil, gen, fmt.Errorf("llm: 模型 %s 熔断中（冷却期内跳过，直接降级）", m.name)
+		return nil, gen, ekiterrors.Newf("llm: 模型 %s 熔断中（冷却期内跳过，直接降级）", m.name)
 	}
 	return nil, gen, err
 }

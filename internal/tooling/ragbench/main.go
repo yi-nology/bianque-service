@@ -26,6 +26,8 @@ import (
 	"sync"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/milvus-io/milvus-sdk-go/v2/client"
 	"github.com/oagentkit/rag"
 	"github.com/oagentkit/rag/milvus"
@@ -459,7 +461,7 @@ func loadOrGenParaphrases(work string, docs []doc, n int, llmURL, model, key str
 	}
 	wg.Wait()
 	if len(out) == 0 {
-		return nil, genFail, genErrSamples, fmt.Errorf("LLM 改写零产出（失败 %d，样本 %v）", genFail, genErrSamples)
+		return nil, genFail, genErrSamples, ekiterrors.Newf("LLM 改写零产出（失败 %d，样本 %v）", genFail, genErrSamples)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Target < out[j].Target })
 	data, _ := json.MarshalIndent(out, "", "  ")
@@ -508,16 +510,16 @@ func genOneParaphrase(userInput, head, llmURL, model, key string) (string, error
 		} `json:"choices"`
 	}
 	if err := json.Unmarshal(data, &cr); err != nil {
-		return "", fmt.Errorf("解析 %d: %w", resp.StatusCode, err)
+		return "", ekiterrors.Wrapf(err, "解析 %d", resp.StatusCode)
 	}
 	if len(cr.Choices) == 0 {
-		return "", fmt.Errorf("空补全 %d: %s", resp.StatusCode, truncate(string(data), 200))
+		return "", ekiterrors.Newf("空补全 %d: %s", resp.StatusCode, truncate(string(data), 200))
 	}
 	q := strings.TrimSpace(cr.Choices[0].Message.Content)
 	q = strings.Trim(q, "\"「」' \n\t")
 	r := []rune(q)
 	if len(r) < 6 || len(r) > 120 {
-		return "", fmt.Errorf("长度不合: %q", q)
+		return "", ekiterrors.Newf("长度不合: %q", q)
 	}
 	return q, nil
 }

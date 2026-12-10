@@ -102,18 +102,18 @@ func (a *sessionAPIAdapter) saveFiles(creator string, files []im.InboundFile) ([
 		return nil, nil
 	}
 	if a.atts == nil {
-		return nil, fmt.Errorf("附件面未装配，无法带入 IM 附件")
+		return nil, ekiterrors.New("附件面未装配，无法带入 IM 附件")
 	}
 	ids := make([]string, 0, len(files))
 	for _, f := range files {
 		rc, err := f.Open()
 		if err != nil {
-			return nil, fmt.Errorf("附件 %s 拉取失败: %w", f.Name, err)
+			return nil, ekiterrors.Wrapf(err, "附件 %s 拉取失败", f.Name)
 		}
 		att, serr := a.atts.Save(context.Background(), f.Name, f.MimeType, creator, rc)
 		_ = rc.Close()
 		if serr != nil {
-			return nil, fmt.Errorf("附件 %s 保存失败: %w", f.Name, serr)
+			return nil, ekiterrors.Wrapf(serr, "附件 %s 保存失败", f.Name)
 		}
 		ids = append(ids, att.FileID)
 	}

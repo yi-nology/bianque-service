@@ -45,6 +45,8 @@ import (
 	"sort"
 	"strings"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	gxrbac "github.com/oagentkit/guardx/rbac"
 
 	"git.enjoye.top/enjoydream/bianque/internal/auth"
@@ -338,7 +340,7 @@ func parsePermissionDecls(path string) ([]permDecl, error) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
 	if err != nil {
-		return nil, fmt.Errorf("解析 %s: %w", path, err)
+		return nil, ekiterrors.Wrapf(err, "解析 %s", path)
 	}
 	var out []permDecl
 	for _, decl := range f.Decls {
@@ -403,7 +405,7 @@ func scanProductionIdents(root string) (map[string]bool, int, error) {
 			fset := token.NewFileSet()
 			f, perr := parser.ParseFile(fset, p, nil, parser.SkipObjectResolution)
 			if perr != nil {
-				return fmt.Errorf("解析 %s: %w", p, perr)
+				return ekiterrors.Wrapf(perr, "解析 %s", p)
 			}
 			scanned++
 			ast.Inspect(f, func(n ast.Node) bool {
@@ -444,7 +446,7 @@ func scanBareRoleCompares(root string) ([]Violation, error) {
 		fset := token.NewFileSet()
 		f, perr := parser.ParseFile(fset, p, nil, parser.SkipObjectResolution)
 		if perr != nil {
-			return fmt.Errorf("解析 %s: %w", p, perr)
+			return ekiterrors.Wrapf(perr, "解析 %s", p)
 		}
 		rel, _ := filepath.Rel(root, p)
 		ast.Inspect(f, func(n ast.Node) bool {
@@ -511,7 +513,7 @@ func scanUmbrellaCalls(root string) ([]Violation, error) {
 		fset := token.NewFileSet()
 		f, perr := parser.ParseFile(fset, p, nil, parser.SkipObjectResolution)
 		if perr != nil {
-			return fmt.Errorf("解析 %s: %w", p, perr)
+			return ekiterrors.Wrapf(perr, "解析 %s", p)
 		}
 		rel, _ := filepath.Rel(root, p)
 		for _, decl := range f.Decls {
@@ -599,7 +601,7 @@ func scanTeamJudgments(root string) ([]Violation, error) {
 		fset := token.NewFileSet()
 		f, perr := parser.ParseFile(fset, p, nil, parser.SkipObjectResolution)
 		if perr != nil {
-			return fmt.Errorf("解析 %s: %w", p, perr)
+			return ekiterrors.Wrapf(perr, "解析 %s", p)
 		}
 		rel, _ := filepath.Rel(root, p)
 		for _, decl := range f.Decls {
@@ -674,7 +676,7 @@ func findRepoRoot(start string) (string, error) {
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return "", fmt.Errorf("从 %s 向上找不到 go.mod（请用 --root 指定仓根）", start)
+			return "", ekiterrors.Newf("从 %s 向上找不到 go.mod（请用 --root 指定仓根）", start)
 		}
 		dir = parent
 	}

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"git.enjoye.top/enjoydream/bianque/internal/egress"
 	"git.enjoye.top/enjoydream/bianque/internal/logging"
 
@@ -358,22 +360,22 @@ func (n *Notifier) Deliver(md, text string) error {
 	}
 	data, err := build(md, text)
 	if err != nil {
-		return fmt.Errorf("载荷组装失败: %w", err)
+		return ekiterrors.Wrap(err, "载荷组装失败")
 	}
 	// 出站守卫（SSRF）：settings 写面已校验，发送侧复核（热更新与落库之间可能有竞态窗口）。
 	if !n.SkipOutboundGuard {
 		if err := egress.Callback.Check(n.url); err != nil {
-			return fmt.Errorf("被出站守卫拒绝: %w", err)
+			return ekiterrors.Wrap(err, "被出站守卫拒绝")
 		}
 	}
 	resp, err := n.httpClient().Post(n.url, "application/json", bytes.NewReader(data))
 	if err != nil {
-		return fmt.Errorf("POST 失败: %w", err)
+		return ekiterrors.Wrap(err, "POST 失败")
 	}
 	_, _ = io.Copy(io.Discard, resp.Body) // 排空 body：底层连接才能复用
 	_ = resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("非 2xx: status=%d", resp.StatusCode)
+		return ekiterrors.Newf("非 2xx: status=%d", resp.StatusCode)
 	}
 	return nil
 }

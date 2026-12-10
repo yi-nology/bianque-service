@@ -153,7 +153,7 @@ type ExpertSoulRow struct {
 func (s *ExpertSvc) Soul(_ context.Context, slug string) (*ExpertSoulRow, error) {
 	snap := s.store.Load()
 	if snap == nil {
-		return nil, fmt.Errorf("引擎快照未就绪")
+		return nil, ekiterrors.New("引擎快照未就绪")
 	}
 	def, ok := snap.Reg.Get(slug)
 	if !ok {
@@ -174,7 +174,7 @@ func (s *ExpertSvc) Soul(_ context.Context, slug string) (*ExpertSoulRow, error)
 func (s *ExpertSvc) List(ctx context.Context) ([]ExpertRow, []string, []skills.SkillMeta, error) {
 	snap := s.store.Load()
 	if snap == nil {
-		return nil, nil, nil, fmt.Errorf("引擎快照未就绪")
+		return nil, nil, nil, ekiterrors.New("引擎快照未就绪")
 	}
 	allSkills := make([]skills.SkillMeta, 0, len(snap.Skills.Names()))
 	for _, n := range snap.Skills.Names() {
@@ -264,7 +264,7 @@ func (s *ExpertSvc) SetEnabled(ctx context.Context, slug string, enabled bool, o
 	defer s.mu.Unlock()
 	snap := s.store.Load()
 	if snap == nil {
-		return fmt.Errorf("引擎快照未就绪")
+		return ekiterrors.New("引擎快照未就绪")
 	}
 	def, ok := snap.Reg.Get(slug)
 	if !ok {
@@ -276,7 +276,7 @@ func (s *ExpertSvc) SetEnabled(ctx context.Context, slug string, enabled bool, o
 	if err := repo.UpsertExpertToggle(ctx, s.db, &model.ExpertToggle{
 		Slug: slug, Disabled: !enabled, UpdatedBy: operator, UpdatedAt: time.Now(),
 	}); err != nil {
-		return fmt.Errorf("写插拔状态失败: %w", err)
+		return ekiterrors.Wrap(err, "写插拔状态失败")
 	}
 	if err := s.swapPlugLocked(snap); err != nil {
 		return err
@@ -297,7 +297,7 @@ func (s *ExpertSvc) Reload(ctx context.Context) ([]string, []Impact, error) {
 	// 包级禁用（批次五十三市场运行时）：bq_plugin.disabled 的整包跳过加载。
 	disabledNames, err := repo.ListDisabledPlugins(ctx, s.db)
 	if err != nil {
-		return nil, nil, fmt.Errorf("读包级禁用状态失败: %w", err)
+		return nil, nil, ekiterrors.Wrap(err, "读包级禁用状态失败")
 	}
 	disabled := make(map[string]bool, len(disabledNames))
 	for _, n := range disabledNames {
@@ -307,7 +307,7 @@ func (s *ExpertSvc) Reload(ctx context.Context) ([]string, []Impact, error) {
 	// 对标 ZCode PluginLoadOutcome）；技能库/清单不再独立扫描。
 	out, err := agents.LoadExperts(dirFS, s.maxDepth, agents.WithDisabledPacks(disabled))
 	if err != nil {
-		return nil, nil, fmt.Errorf("领域包校验失败（旧视图继续服务）: %w", err)
+		return nil, nil, ekiterrors.Wrap(err, "领域包校验失败（旧视图继续服务）")
 	}
 	if s.mcpDeclsSink != nil {
 		// lock-callback: safe 组合根装配为 `mcpState.decls.Store(d)`（原子存，无锁）——
@@ -321,17 +321,17 @@ func (s *ExpertSvc) Reload(ctx context.Context) ([]string, []Impact, error) {
 	usedSkills := common.CollectUsedSkills(reg)
 	if expired := skillLib.DeprecatedExpiredInUse(usedSkills, time.Now()); len(expired) > 0 {
 		sort.Strings(expired)
-		return nil, nil, fmt.Errorf("技能弃用窗口已过且仍被引用: %s（请迁移后删除或延长 remove_after）",
+		return nil, nil, ekiterrors.Newf("技能弃用窗口已过且仍被引用: %s（请迁移后删除或延长 remove_after）",
 			strings.Join(expired, ", "))
 	}
 	// Phase A/D 契约校验（失败级）：版本区间（挂摘覆盖整专家跳过）+ 包级环境前提。
 	overridden := s.overriddenSlugs()
 	if err := common.ValidateSkillRanges(reg, skillLib, overridden); err != nil {
-		return nil, nil, fmt.Errorf("技能版本契约校验失败（旧视图继续服务）: %w", err)
+		return nil, nil, ekiterrors.Wrap(err, "技能版本契约校验失败（旧视图继续服务）")
 	}
 	depWarns, err := common.ValidatePackDeps(metas, skillLib, manifests, s.mcpConf())
 	if err != nil {
-		return nil, nil, fmt.Errorf("包依赖校验失败（旧视图继续服务）: %w", err)
+		return nil, nil, ekiterrors.Wrap(err, "包依赖校验失败（旧视图继续服务）")
 	}
 	warns = append(warns, depWarns...)
 	// 凭证 pack 类型热替换（P3）：包 credentials/ 目录的类型随 reload 生效（警告并入）。
@@ -402,7 +402,7 @@ func (s *ExpertSvc) Reload(ctx context.Context) ([]string, []Impact, error) {
 	warns = append(warns, common.ReconcileToolContracts(reg, skillLib, manifests, s.mcpConf(), declared)...)
 	// 漂移清理：卸载包残留的 toggle 行（重装同名包 = 重置启用，spec §4）。
 	if err := repo.DeleteExpertTogglesNotIn(ctx, s.db, reg.Slugs()); err != nil {
-		return warns, nil, fmt.Errorf("清理漂移插拔状态失败: %w", err)
+		return warns, nil, ekiterrors.Wrap(err, "清理漂移插拔状态失败")
 	}
 	next, err := s.buildNextLocked(&agents.Snapshot{Reg: reg, Table: tbl, Metas: metas, Chains: chains, Skills: skillLib})
 	if err != nil {
@@ -464,7 +464,7 @@ func (s *ExpertSvc) Resync() error {
 func (s *ExpertSvc) buildNextLocked(snap *agents.Snapshot) (*agents.Snapshot, error) {
 	toggles, err := repo.ListExpertToggles(context.Background(), s.db)
 	if err != nil {
-		return nil, fmt.Errorf("读插拔状态失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "读插拔状态失败")
 	}
 	disabled := map[string]bool{}
 	overrides := map[string][]string{}
@@ -475,7 +475,7 @@ func (s *ExpertSvc) buildNextLocked(snap *agents.Snapshot) (*agents.Snapshot, er
 		if len(t.SkillsOverride) > 0 {
 			var list []string
 			if err := json.Unmarshal(t.SkillsOverride, &list); err != nil {
-				return nil, fmt.Errorf("解析 %s 技能覆盖失败: %w", t.Slug, err)
+				return nil, ekiterrors.Wrapf(err, "解析 %s 技能覆盖失败", t.Slug)
 			}
 			overrides[t.Slug] = list
 		}
@@ -483,7 +483,7 @@ func (s *ExpertSvc) buildNextLocked(snap *agents.Snapshot) (*agents.Snapshot, er
 	// MCP 运行时禁用集（bq_mcp_toggle；同一 DB 视图重建路径，启停与插拔不互斥）
 	mcpToggles, err := repo.ListMcpToggles(context.Background(), s.db)
 	if err != nil {
-		return nil, fmt.Errorf("读 MCP 启停状态失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "读 MCP 启停状态失败")
 	}
 	mcpDisabled := map[string]bool{}
 	for _, t := range mcpToggles {
@@ -531,7 +531,7 @@ func (s *ExpertSvc) SetExpertSkills(ctx context.Context, slug string, skillNames
 	defer s.mu.Unlock()
 	snap := s.store.Load()
 	if snap == nil {
-		return fmt.Errorf("引擎快照未就绪")
+		return ekiterrors.New("引擎快照未就绪")
 	}
 	if _, ok := snap.Reg.Get(slug); !ok {
 		return ekiterrors.NewNotFoundError(fmt.Sprintf("未注册的专家: %s", slug))
@@ -559,7 +559,7 @@ func (s *ExpertSvc) SetExpertSkills(ctx context.Context, slug string, skillNames
 	row.UpdatedAt = time.Now()
 	row.UpdatedBy = operator
 	if err := repo.UpsertExpertToggle(ctx, s.db, row); err != nil {
-		return fmt.Errorf("写技能覆盖失败: %w", err)
+		return ekiterrors.Wrap(err, "写技能覆盖失败")
 	}
 	if err := s.swapPlugLocked(snap); err != nil {
 		return err

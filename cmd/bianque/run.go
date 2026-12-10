@@ -264,10 +264,10 @@ func buildIntentRouter(ctx context.Context, models *llm.ModelRouter, tbl *agents
 	plug *agents.Plugboard, cfg *conf.Config, log logx.Logger) (*scheduler.IntentRouter, error) {
 	intent, err := scheduler.NewIntentRouter(intentModel(models), tbl)
 	if err != nil {
-		return nil, fmt.Errorf("意图路由装配失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "意图路由装配失败")
 	}
 	if err := intent.SetPlug(plug); err != nil {
-		return nil, fmt.Errorf("意图路由插拔视图注入失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "意图路由插拔视图注入失败")
 	}
 	if emb := semanticEmbedder(cfg); emb != nil {
 		minScore := cfg.Intent.Semantic.MinScore
@@ -437,7 +437,7 @@ func setupCredentialPlane(cfg *conf.Config, app *bootstrap.App, db *gorm.DB,
 	credKey, err := credentials.LoadMasterKeyChain(context.Background(),
 		os.Getenv(cfg.Credentials.MasterKeyEnv), cfg.Credentials.KeyCommand, dataDir)
 	if err != nil {
-		return nil, nil, nil, nil, fmt.Errorf("凭证主密钥装配失败: %w", err)
+		return nil, nil, nil, nil, ekiterrors.Wrap(err, "凭证主密钥装配失败")
 	}
 	if os.Getenv(cfg.Credentials.MasterKeyEnv) == "" && cfg.Credentials.KeyCommand == "" {
 		log.Warnf("未配置 %s：主密钥已生成于 %s/credentials.key（跨部署迁移请显式配置，双副本必须一致）", cfg.Credentials.MasterKeyEnv, dataDir)
@@ -446,20 +446,20 @@ func setupCredentialPlane(cfg *conf.Config, app *bootstrap.App, db *gorm.DB,
 	// 旧无前缀密文一次性迁移（批次 593）：迁移后运行期 Open 只认 v1 信封。
 	// 失败即拒绝启动——fallback 已移除，迁移不了的凭证静默带病比失败更坏。
 	if n, merr := credStore.MigrateLegacyCiphertexts(context.Background()); merr != nil {
-		return nil, nil, nil, nil, fmt.Errorf("凭证旧密文迁移失败: %w", merr)
+		return nil, nil, nil, nil, ekiterrors.Wrap(merr, "凭证旧密文迁移失败")
 	} else if n > 0 {
 		log.Infof("凭证旧密文已迁移 %d 条到 v1 信封", n)
 	}
 	// 设定行旧密文迁移（批600）：llm.profile_key.* 档案密钥行同用主密钥密封，593
 	// 迁移器只扫 bq_credential——覆盖缺口在 215 发版实弹坐实（模型链装配 fail-closed）。
 	if n2, serr := credStore.MigrateLegacySettings(context.Background()); serr != nil {
-		return nil, nil, nil, nil, fmt.Errorf("设定行旧密文迁移失败: %w", serr)
+		return nil, nil, nil, nil, ekiterrors.Wrap(serr, "设定行旧密文迁移失败")
 	} else if n2 > 0 {
 		log.Infof("设定行旧密文已迁移 %d 条到 v1 信封", n2)
 	}
 	credStager, err := credentials.NewStager(credReg, credStore, filepath.Join(dataDir, "run", "credentials"), cfg.Cluster.InstanceID)
 	if err != nil {
-		return nil, nil, nil, nil, fmt.Errorf("凭证 staging 装配失败: %w", err)
+		return nil, nil, nil, nil, ekiterrors.Wrap(err, "凭证 staging 装配失败")
 	}
 	app.AddResource("credential-staging", func(ctx context.Context) error {
 		credStager.Cleanup()
@@ -475,7 +475,7 @@ func setupCredentialPlane(cfg *conf.Config, app *bootstrap.App, db *gorm.DB,
 func setupDomainPacks(ctx context.Context, cfg *conf.Config, db *gorm.DB,
 	log logx.Logger) (*agents.LoadOutcome, []string, error) {
 	if err := seedExperts(cfg.Experts.Dir, initExpertsFlag(), log); err != nil {
-		return nil, nil, fmt.Errorf("seed 专家包落盘失败: %w", err)
+		return nil, nil, ekiterrors.Wrap(err, "seed 专家包落盘失败")
 	}
 	// 技能库随领域包外置（<包>/skills/ + _shared/skills/；reload 热替换）——批次五十三起
 	// 随 LoadExperts 单点装配（容器字段），不再独立扫描。包级禁用（bq_plugin）整包跳过。
@@ -668,7 +668,7 @@ func resolveEffectiveMCP(ctx context.Context, cfg *conf.Config, db *gorm.DB) (ma
 	base = agents.ExpandPackUserConfigFromDir(base, userConfigRoot(cfg))
 	rows, err := repo.ListMcpToggles(ctx, db)
 	if err != nil {
-		return nil, nil, fmt.Errorf("读 MCP 治理覆盖失败: %w", err)
+		return nil, nil, ekiterrors.Wrap(err, "读 MCP 治理覆盖失败")
 	}
 	overlay := map[string]agents.McpOverlay{}
 	soft := map[string]bool{}
@@ -720,7 +720,7 @@ func setupMCPPool(ctx context.Context, servers map[string]conf.MCPServer, expert
 		for _, ref := range sc.Credentials {
 			typ, _, _ := strings.Cut(ref, ":")
 			if _, ok := credReg.Get(typ); !ok {
-				return nil, nil, nil, fmt.Errorf("MCP server %s 凭证引用 %q 类型未声明", name, ref)
+				return nil, nil, nil, ekiterrors.Newf("MCP server %s 凭证引用 %q 类型未声明", name, ref)
 			}
 		}
 	}
@@ -742,7 +742,7 @@ func setupMCPPool(ctx context.Context, servers map[string]conf.MCPServer, expert
 		if len(srv.Credentials) > 0 {
 			staged, err := credStager.Stage(ctx, name, srv.Credentials)
 			if err != nil {
-				return nil, nil, nil, fmt.Errorf("MCP server %s 凭证装载失败: %w", name, err)
+				return nil, nil, nil, ekiterrors.Wrapf(err, "MCP server %s 凭证装载失败", name)
 			}
 			if srv.URL == "" {
 				envExtra = staged.Env
@@ -833,10 +833,10 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// ── 存储层 ──
 	db, err := repo.Open(cfg)
 	if err != nil {
-		return fmt.Errorf("open db: %w", err)
+		return ekiterrors.Wrap(err, "open db")
 	}
 	if err := repo.Migrate(rootCtx, db); err != nil {
-		return fmt.Errorf("migrate: %w", err)
+		return ekiterrors.Wrap(err, "migrate")
 	}
 	// creator 行级隔离强制面（批733）：服务进程装配处使能（不进 repo.Open——CLI
 	// 子命令/独立工具必须裸跑）。此后带 creator 列的表由 gormx/tenant 谓词罩，
@@ -844,7 +844,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	repo.EnableCreatorScope(db)
 	sqlDB, err := db.DB()
 	if err != nil {
-		return fmt.Errorf("acquire sql.DB: %w", err)
+		return ekiterrors.Wrap(err, "acquire sql.DB")
 	}
 	// 连接池生效值留痕（2026-10-20）：缺省不限流是首日事故源（打满 PG
 	// max_connections → 全站 too many clients），而「实际生效的是多少」只看
@@ -1007,7 +1007,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	settingsSvc.SetAudit(auditSvc)
 	models, err := settingsSvc.BuildRouter(rootCtx)
 	if err != nil {
-		return fmt.Errorf("模型链装配失败: %w", err)
+		return ekiterrors.Wrap(err, "模型链装配失败")
 	}
 	settingsSvc.AttachRouter(models)
 	// LLM 单模型并发闸「未设限」的启动显性化（生产就绪阻塞项 Top10 #10）：
@@ -1168,7 +1168,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	}
 	scriptValidate, err := enginetools.NewScriptValidate()
 	if err != nil {
-		return fmt.Errorf("script_validate 装配失败: %w", err)
+		return ekiterrors.Wrap(err, "script_validate 装配失败")
 	}
 	// 平台内置工具注册表（批次五十三续：授予驱动——agent.yaml `tools: [{server: platform,
 	// allow: [...]}]` 按名解析；键=工具注册名）。按 slug 的 legacy 注入通道已删
@@ -1235,14 +1235,14 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			sid, _ = meta[mcpclient.MetaSessionID].(string)
 		}
 		if sid == "" {
-			return fmt.Errorf("凭证实例 %q 为 %s 作用域，仅限会话上下文使用", row.Name, row.Scope)
+			return ekiterrors.Newf("凭证实例 %q 为 %s 作用域，仅限会话上下文使用", row.Name, row.Scope)
 		}
 		sess, err := repo.GetSession(ctx, db, sid)
 		if err != nil {
-			return fmt.Errorf("凭证实例 %q 作用域校验失败（会话不可读）", row.Name)
+			return ekiterrors.Newf("凭证实例 %q 作用域校验失败（会话不可读）", row.Name)
 		}
 		if !service.CredentialUsageAllowed(row.Scope, row.TeamID, row.Creator, sess.TeamID, sess.Creator) {
-			return fmt.Errorf("凭证实例 %q 为 %s 作用域，本会话无权使用（team 档限挂同队会话，user 档限属主会话）", row.Name, row.Scope)
+			return ekiterrors.Newf("凭证实例 %q 为 %s 作用域，本会话无权使用（team 档限挂同队会话，user 档限属主会话）", row.Name, row.Scope)
 		}
 		return nil
 	}
@@ -1250,22 +1250,22 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		func(ctx context.Context, instance string) (enginetools.HTTPQueryTarget, error) {
 			row, err := credStore.Get(ctx, instance)
 			if err != nil || !row.Enabled {
-				return enginetools.HTTPQueryTarget{}, fmt.Errorf("凭证实例 %q 不存在或未启用", instance)
+				return enginetools.HTTPQueryTarget{}, ekiterrors.Newf("凭证实例 %q 不存在或未启用", instance)
 			}
 			if gerr := credUsageGate(ctx, row); gerr != nil {
 				return enginetools.HTTPQueryTarget{}, gerr
 			}
 			t, ok := credReg.Get(row.Type)
 			if !ok {
-				return enginetools.HTTPQueryTarget{}, fmt.Errorf("凭证 %s 的类型 %q 未注册", instance, row.Type)
+				return enginetools.HTTPQueryTarget{}, ekiterrors.Newf("凭证 %s 的类型 %q 未注册", instance, row.Type)
 			}
 			fields, err := credStore.DecryptFields(ctx, row)
 			if err != nil {
-				return enginetools.HTTPQueryTarget{}, fmt.Errorf("凭证 %s 解密失败: %w", instance, err)
+				return enginetools.HTTPQueryTarget{}, ekiterrors.Wrapf(err, "凭证 %s 解密失败", instance)
 			}
 			base := strings.TrimSpace(fields["base_url"])
 			if base == "" {
-				return enginetools.HTTPQueryTarget{}, fmt.Errorf("凭证 %s（%s）未配置 base_url 字段，不能作 HTTP 查询源", instance, row.Type)
+				return enginetools.HTTPQueryTarget{}, ekiterrors.Newf("凭证 %s（%s）未配置 base_url 字段，不能作 HTTP 查询源", instance, row.Type)
 			}
 			target := enginetools.HTTPQueryTarget{Label: instance, BaseURL: base}
 			switch row.Type {
@@ -1284,7 +1284,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 				default:
 					// none=匿名即正确形态；query=参数名无约定，明拒（提示改 header 形态）。
 					if fields["auth_type"] == "query" {
-						return enginetools.HTTPQueryTarget{}, fmt.Errorf("凭证 %s 为 query 认证形态，http_query 暂不支持（请改用 header 形态录入）", instance)
+						return enginetools.HTTPQueryTarget{}, ekiterrors.Newf("凭证 %s 为 query 认证形态，http_query 暂不支持（请改用 header 形态录入）", instance)
 					}
 				}
 			case "oauth2":
@@ -1310,7 +1310,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		egress.UserDriven,
 	)
 	if err != nil {
-		return fmt.Errorf("http_query 装配失败: %w", err)
+		return ekiterrors.Wrap(err, "http_query 装配失败")
 	}
 	builtinRegistry["http_query"] = httpQueryTool
 	// 召回闭包：runner assemble 经此取档案正文（engine 不依赖 repo；组合根注入）。
@@ -1338,7 +1338,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 解析失败 fail-fast——宁拒不启动不带错跑。
 	auditPolicy, err := policy.LoadOverrides(os.DirFS(cfg.Experts.Dir), "_shared/operation_policy.yaml")
 	if err != nil {
-		return fmt.Errorf("操作审计门策略加载失败: %w", err)
+		return ekiterrors.Wrap(err, "操作审计门策略加载失败")
 	}
 	var auditArbiter policy.Arbiter // 灰区仲裁插件（可选）：v1 仅契约+fail-safe，LLM 适配器随首个真实灰区需求接线
 	if cfg.Approval.LLMArbiter.Enabled {
@@ -1558,12 +1558,12 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		exploreTool, terr := enginetools.NewDispatchExplore(func(ctx context.Context, sessionID, host, cluster string, aspects []string) (string, error) {
 			rn := sched.Deps().Runner
 			if rn == nil {
-				return "", fmt.Errorf("引擎未就绪")
+				return "", ekiterrors.New("引擎未就绪")
 			}
 			return rn.DispatchExplore(ctx, sessionID, host, cluster, aspects)
 		})
 		if terr != nil {
-			return fmt.Errorf("dispatch_explore 装配失败: %w", terr)
+			return ekiterrors.Wrap(terr, "dispatch_explore 装配失败")
 		}
 		builtinRegistry["dispatch_explore"] = exploreTool
 	}
@@ -1575,12 +1575,12 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		agentTool, aerr := enginetools.NewDispatchAgent(func(ctx context.Context, sessionID, caller, host, cluster, target, instruction string) (string, error) {
 			rn := sched.Deps().Runner
 			if rn == nil {
-				return "", fmt.Errorf("引擎未就绪")
+				return "", ekiterrors.New("引擎未就绪")
 			}
 			return rn.DispatchAgent(ctx, sessionID, caller, host, cluster, target, instruction)
 		})
 		if aerr != nil {
-			return fmt.Errorf("dispatch_agent 装配失败: %w", aerr)
+			return ekiterrors.Wrap(aerr, "dispatch_agent 装配失败")
 		}
 		builtinRegistry["dispatch_agent"] = agentTool
 	}
@@ -1594,7 +1594,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			return sched.AskUserBySession(ctx, sessionID, question, assumption, options)
 		})
 		if uerr != nil {
-			return fmt.Errorf("ask_user 装配失败: %w", uerr)
+			return ekiterrors.Wrap(uerr, "ask_user 装配失败")
 		}
 		builtinRegistry["ask_user"] = askTool
 	}
@@ -1606,7 +1606,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	{
 		spillTool, serr := enginetools.NewReadSpill(cfg.MCP.SpillDir)
 		if serr != nil {
-			return fmt.Errorf("read_spill 装配失败: %w", serr)
+			return ekiterrors.Wrap(serr, "read_spill 装配失败")
 		}
 		builtinRegistry["read_spill"] = spillTool
 	}
@@ -1622,7 +1622,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			MaxBytes: cfg.PTC.MaxOutputBytes,
 		})
 		if perr != nil {
-			return fmt.Errorf("run_program 装配失败: %w", perr)
+			return ekiterrors.Wrap(perr, "run_program 装配失败")
 		}
 		builtinRegistry["run_program"] = progTool
 	}
@@ -1793,7 +1793,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 卸载/禁用删除缓存并清理 Milvus 向量。失败只告警，不回滚包生命周期。
 	plugins.SetPackKnowledgeSync(func(ctx context.Context, pack, packDir string, enabled bool) error {
 		if strings.TrimSpace(cfg.Knowledge.Dir) == "" {
-			return fmt.Errorf("knowledge.dir 未配置，跳过包知识同步")
+			return ekiterrors.New("knowledge.dir 未配置，跳过包知识同步")
 		}
 		if enabled {
 			files, err := packknowledge.Sync(packDir, cfg.Knowledge.Dir, pack)
@@ -1891,7 +1891,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 链侧实现用注册表的 PackOf 反查「本包提供哪些专家」⇒ 必须在**停用之前**调用。
 	plugins.SetChainImpactChecker(chainsSvc.PackDisableImpact)
 	if err := plugins.SeedCore(rootCtx); err != nil {
-		return fmt.Errorf("core 插件播种失败: %w", err)
+		return ekiterrors.Wrap(err, "core 插件播种失败")
 	}
 	// 历史版本清扫（批次四百三十八）：升级/卸载把旧版留在 experts/_trash/（可回滚找回），
 	// 此前**无任何清理路径** ⇒ 每次升级留一份完整包 ⇒ 磁盘泄漏。启动时清一次
@@ -2110,7 +2110,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		K8sServiceAccount: cfg.Sandbox.K8sServiceAccount,
 	}, nil)
 	if serr != nil {
-		return fmt.Errorf("沙箱装配: %w", serr)
+		return ekiterrors.Wrap(serr, "沙箱装配")
 	}
 	// 沙箱生命周期回收（#19 残留）：run 结束（session_finished）立即 Destroy；闲置
 	// 超 TTL 由每分钟 reaper 兜底；进程退出 Close 全部。此前 ReapIdle/Close/Destroy
@@ -2226,7 +2226,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	//   （行为等价，只是多一次 upsert/delete）——**不按副本数分叉**，避免「单机跑通、
 	//   扩容才炸」的形态。
 	if err := users.SeedAdmin(rootCtx); err != nil {
-		return fmt.Errorf("admin 播种失败: %w", err)
+		return ekiterrors.Wrap(err, "admin 播种失败")
 	}
 	// 随机播种口令的唯一披露渠道：启动日志一次性打印。只在「真的新建了管理员」时
 	// 披露——存量部署（表非空跳过播种）不再误打一个从未使用的口令。

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/oagentkit/mcpkit/mcp"
 	"github.com/oagentkit/runtime/procx"
 	ekitcache "github.com/oekit/pkg/cache"
@@ -58,7 +60,7 @@ func SelfcheckHealth(cfgs map[string]conf.MCPServer, ttl time.Duration, now func
 			}
 		}
 		if len(problems) > 0 {
-			return fmt.Errorf("mcp selfcheck 失败: %s", strings.Join(problems, "; "))
+			return ekiterrors.Newf("mcp selfcheck 失败: %s", strings.Join(problems, "; "))
 		}
 		return nil
 	}
@@ -94,7 +96,7 @@ func PingHealth(pool *mcp.Pool, servers []string, ttl time.Duration, now func() 
 			}
 		}
 		if len(problems) > 0 {
-			return fmt.Errorf("url MCP 探活失败: %s", strings.Join(problems, "; "))
+			return ekiterrors.Newf("url MCP 探活失败: %s", strings.Join(problems, "; "))
 		}
 		return nil
 	}

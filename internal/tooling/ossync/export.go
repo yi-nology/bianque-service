@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/oagentkit/runtime/procx"
 )
 
@@ -32,11 +34,11 @@ func Export(sourceRepo string, pol *Policy) (map[string][]byte, error) {
 			break
 		}
 		if err != nil {
-			return nil, fmt.Errorf("archive read: %w", err)
+			return nil, ekiterrors.Wrap(err, "archive read")
 		}
 		data, err := io.ReadAll(tr)
 		if err != nil {
-			return nil, fmt.Errorf("archive read: %w", err)
+			return nil, ekiterrors.Wrap(err, "archive read")
 		}
 		name := filepath.ToSlash(hdr.Name)
 		if hdr.Typeflag == tar.TypeDir {

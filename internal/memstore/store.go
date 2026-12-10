@@ -3,10 +3,11 @@ package memstore
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"gorm.io/gorm"
 
@@ -526,7 +527,7 @@ func (s *Store) SupersedeAtom(ctx context.Context, ns store.Namespace, id, super
 	}
 	by, err := strconv.ParseUint(supersededBy, 10, 64)
 	if err != nil {
-		return fmt.Errorf("memstore: 继任者标识非法: %q", supersededBy)
+		return ekiterrors.Newf("memstore: 继任者标识非法: %q", supersededBy)
 	}
 	if err := repo.MarkMemoryAtomSuperseded(ctx, s.db, nid, by, ""); err != nil {
 		return atomStoreErr(err)

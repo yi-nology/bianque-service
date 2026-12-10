@@ -38,6 +38,8 @@ import (
 	"strconv"
 	"strings"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"gopkg.in/yaml.v3"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
@@ -93,11 +95,11 @@ func (s *PluginSvc) GetUserConfig(_ context.Context, pack string) (map[string]an
 		if os.IsNotExist(err) {
 			return map[string]any{}, nil
 		}
-		return nil, fmt.Errorf("读包 %s 用户配置失败: %w", pack, err)
+		return nil, ekiterrors.Wrapf(err, "读包 %s 用户配置失败", pack)
 	}
 	values := map[string]any{}
 	if err := yaml.Unmarshal(raw, &values); err != nil {
-		return nil, fmt.Errorf("包 %s 用户配置解析失败: %w", pack, err)
+		return nil, ekiterrors.Wrapf(err, "包 %s 用户配置解析失败", pack)
 	}
 	return values, nil
 }
@@ -117,7 +119,7 @@ func (s *PluginSvc) SetUserConfig(ctx context.Context, pack string, values map[s
 	}
 	schema := s.userConfigSchemaOf(pack)
 	if len(schema) == 0 {
-		return fmt.Errorf("包 %s 未声明 user_config（无可写配置项）", pack)
+		return ekiterrors.Newf("包 %s 未声明 user_config（无可写配置项）", pack)
 	}
 	// sensitive 打码占位回填（批598E 定案）：视图回显的是 __redacted__ 占位，整份替换
 	// 语义下前端会把它原样传回——占位字面量若被当真值落盘，真实值被**静默覆盖**成占位
@@ -208,7 +210,7 @@ func ParseUserConfigValues(schema []agents.PackUserConfigOption, raw map[string]
 	for k, v := range raw {
 		o, ok := byKey[k]
 		if !ok {
-			return nil, fmt.Errorf("未知配置键 %q（包未声明此项）", k)
+			return nil, ekiterrors.Newf("未知配置键 %q（包未声明此项）", k)
 		}
 		tv, err := typedUserConfigValue(o, v)
 		if err != nil {
@@ -227,7 +229,7 @@ func typedUserConfigValue(o agents.PackUserConfigOption, raw string) (any, error
 	case "bool":
 		b, err := strconv.ParseBool(strings.TrimSpace(raw))
 		if err != nil {
-			return nil, fmt.Errorf("配置键 %s: %q 不是合法 bool（true/false）", o.Key, raw)
+			return nil, ekiterrors.Newf("配置键 %s: %q 不是合法 bool（true/false）", o.Key, raw)
 		}
 		return b, nil
 	case "number":
@@ -237,11 +239,11 @@ func typedUserConfigValue(o agents.PackUserConfigOption, raw string) (any, error
 		}
 		f, err := strconv.ParseFloat(t, 64)
 		if err != nil {
-			return nil, fmt.Errorf("配置键 %s: %q 不是合法 number", o.Key, raw)
+			return nil, ekiterrors.Newf("配置键 %s: %q 不是合法 number", o.Key, raw)
 		}
 		return f, nil
 	}
-	return nil, fmt.Errorf("配置键 %s: 类型 %q 不在词表（string|bool|number）", o.Key, o.Type)
+	return nil, ekiterrors.Newf("配置键 %s: 类型 %q 不在词表（string|bool|number）", o.Key, o.Type)
 }
 
 // validateUserConfigValues typed 值的整份校验：未知键拒；类型匹配（sensitive 同样走
@@ -255,16 +257,16 @@ func validateUserConfigValues(schema []agents.PackUserConfigOption, values map[s
 	for k, v := range values {
 		o, ok := byKey[k]
 		if !ok {
-			return fmt.Errorf("未知配置键 %q（包未声明此项）", k)
+			return ekiterrors.Newf("未知配置键 %q（包未声明此项）", k)
 		}
 		if v == nil {
 			if o.Required {
-				return fmt.Errorf("配置键 %s 为必填项，不能删除或置空", k)
+				return ekiterrors.Newf("配置键 %s 为必填项，不能删除或置空", k)
 			}
 			continue
 		}
 		if !userConfigValueMatches(o.Type, v) {
-			return fmt.Errorf("配置键 %s: 值类型与声明 %q 不匹配", k, o.Type)
+			return ekiterrors.Newf("配置键 %s: 值类型与声明 %q 不匹配", k, o.Type)
 		}
 	}
 	for _, o := range schema {
@@ -273,7 +275,7 @@ func validateUserConfigValues(schema []agents.PackUserConfigOption, values map[s
 		}
 		v, ok := values[o.Key]
 		if !ok || v == nil || (o.Type == "string" && v == "") {
-			return fmt.Errorf("配置键 %s 为必填项，不能缺失", o.Key)
+			return ekiterrors.Newf("配置键 %s 为必填项，不能缺失", o.Key)
 		}
 	}
 	return nil
@@ -304,20 +306,20 @@ func userConfigValueMatches(typ string, v any) bool {
 func (s *PluginSvc) writeUserConfig(pack string, values map[string]any) error {
 	dir := filepath.Join(s.userConfigDir, pack)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("创建包 %s 用户配置目录失败: %w", pack, err)
+		return ekiterrors.Wrapf(err, "创建包 %s 用户配置目录失败", pack)
 	}
 	data, err := yaml.Marshal(values)
 	if err != nil {
-		return fmt.Errorf("包 %s 用户配置序列化失败: %w", pack, err)
+		return ekiterrors.Wrapf(err, "包 %s 用户配置序列化失败", pack)
 	}
 	dst := s.userConfigPath(pack)
 	tmp := dst + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return fmt.Errorf("写包 %s 用户配置失败: %w", pack, err)
+		return ekiterrors.Wrapf(err, "写包 %s 用户配置失败", pack)
 	}
 	if err := os.Rename(tmp, dst); err != nil {
 		_ = os.Remove(tmp)
-		return fmt.Errorf("落盘包 %s 用户配置失败: %w", pack, err)
+		return ekiterrors.Wrapf(err, "落盘包 %s 用户配置失败", pack)
 	}
 	return nil
 }

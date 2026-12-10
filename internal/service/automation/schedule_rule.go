@@ -247,7 +247,7 @@ func (r *ScheduleRule) NextAfter(from time.Time) (time.Time, error) {
 			}
 		}
 	}
-	return time.Time{}, fmt.Errorf("schedule_rule 在 %d 步内无未来触发点(如仅 2 月 30 日类恒不存在时刻),拒绝持久化", scheduleSearchBound)
+	return time.Time{}, ekiterrors.Newf("schedule_rule 在 %d 步内无未来触发点(如仅 2 月 30 日类恒不存在时刻),拒绝持久化", scheduleSearchBound)
 }
 
 // nextAnchoredDuration 锚点等差步进(minute/hourly):k=floor((from-anchor)/step)+1(下取整

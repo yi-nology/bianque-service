@@ -102,7 +102,7 @@ modules:
     notes: 先落库再执行；Later=延后且不计失败；UNIQUE(kind,key) 是重入语义的唯一载体（保序靠 Concurrency=1）。执行器由装配面注册——本模块不认识业务类型，也不引 service/engine
   - id: memstore
     roots: [internal/memstore]
-    requires: [model, repo, ext:github.com/yi-nology/agent-memory] # 记忆适配层（批次三百五十三）：宿主 GORM 记忆面 ↔ agent-memory 内核 store 契约的翻译中枢
+    requires: [model, repo, ext:github.com/oekit, ext:github.com/yi-nology/agent-memory] # 记忆适配层（批次三百五十三）：宿主 GORM 记忆面 ↔ agent-memory 内核 store 契约的翻译中枢；ext:oekit = 错误单包化（errors.Wrap 等，批744 家族库深采）
     owner: platform
     managed: true
     notes: 唯一引 agent-memory 的模块（门禁 agent-memory-single-entry 强制）；内核类型不越过本层——业务层只看到宿主形状与纯字符串标识
@@ -163,7 +163,7 @@ modules:
     roots: [internal/approvaltoken]
     # 审批令牌面：纯叶子层。密码学内核 = gopkg/tokenx（批次五百七十一收编；
     # 此前是 oekit/pkg/encoding 的 sha256 hex + 自造 HMAC 段）。
-    requires: [ext:github.com/yi-nology/gopkg]
+    requires: [ext:github.com/oekit, ext:github.com/yi-nology/gopkg] # ext:oekit = 错误单包化（批744）
     owner: platform
     managed: true
   - id: leader
@@ -180,7 +180,7 @@ modules:
     notes: engine 不得依赖 service（测试文件反向导入豁免，Go 外部测试包语义）；executors/runner/scheduler/dispatch 是 engine 的子模块，内部互引允许
   - id: sandbox
     roots: [internal/sandbox]
-    requires: [ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel] # per-run 沙箱生命周期（M3-B1，spec §5.2）：只认上游 containerbackend.Session 与 kernel backend.Result 契约，零宿主内部依赖（配置/装配在 cmd，消费面在 B2 工具面）
+    requires: [ext:github.com/oekit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel] # per-run 沙箱生命周期（M3-B1，spec §5.2）：只认上游 containerbackend.Session 与 kernel backend.Result 契约，零宿主内部依赖（配置/装配在 cmd，消费面在 B2 工具面）；ext:oekit = 错误单包化（批744）
     owner: platform
     managed: true
     notes: 默认关闭（sandbox.enabled=false 时产线零变化）；后端双形态 docker|k8s-job 由装配选；挂载缺省全拒（上游 MountPolicy fail-closed）
@@ -226,7 +226,7 @@ modules:
     managed: true
   - id: tenantpolicy
     roots: [internal/tenantpolicy]
-    requires: [] # 租户可见性策略注册表（批次三百八十三，P0 纵深防御第一步）：纯 stdlib 叶子层，零内部导入。
+    requires: [ext:github.com/oekit] # 租户可见性策略注册表（批次三百八十三，P0 纵深防御第一步）：零内部导入叶子层；ext:oekit = 错误单包化（批744）
     # PG 行级安全（RLS）的**逐表可见性形状**单源在此——本仓租户列 team_id 是**字符串**（团队 slug），
     # 且**空串语义逐表不同**（bq_session 空=个人私有 / bq_memory_atom 空=global / 入口平面七表 空=全局行
     # 且**读面人人可见**、写面才「仅 admin」/ bq_credential 主判据是 scope 三档）⇒ **均匀策略是灾难性的**
@@ -346,7 +346,7 @@ modules:
     managed: true
   - id: tscodegen
     roots: [internal/tscodegen]
-    requires: [] # TS 代码生成面：工具件
+    requires: [ext:github.com/oekit] # TS 代码生成面：工具件；ext:oekit = 错误单包化（批744）
     owner: platform
     managed: true
   - id: tooling
@@ -378,7 +378,7 @@ modules:
     roots: [internal/evaltool]
     # 评测面：读配置 + 连库（路由日志收割与金标准判分）+ 读服务层事实
     # （grade 判分要比对会话落库的结论，服务层是该事实的产出面）。
-    requires: [conf, repo, service, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel] # ext:oagentkit = procx.ChildEnv（评测实例子进程白名单环境）
+    requires: [conf, repo, service, ext:github.com/oekit, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel] # ext:oagentkit = procx.ChildEnv（评测实例子进程白名单环境）；ext:oekit = 错误单包化（批744）
     owner: platform
     managed: true
   - id: deploy
@@ -390,7 +390,7 @@ modules:
     managed: true
   - id: license
     roots: [internal/license]
-    requires: [ext:github.com/yi-nology/gopkg] # 许可证面：签名/验签内核 = gopkg/licensx（批次五百七十八）；公钥编译进二进制，运行期零内部依赖
+    requires: [ext:github.com/oekit, ext:github.com/yi-nology/gopkg] # 许可证面：签名/验签内核 = gopkg/licensx（批次五百七十八）；公钥编译进二进制，运行期零内部依赖；ext:oekit = 错误单包化（批744）
     owner: platform
     managed: true
     notes: 由仓库根的 run.go / main.go 装配（根级装配不进模块拓扑，故不声明内部 requires）

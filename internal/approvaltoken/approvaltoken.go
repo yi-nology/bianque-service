@@ -20,9 +20,10 @@ package approvaltoken
 
 import (
 	"errors"
-	"fmt"
 	"strconv"
 	"time"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/yi-nology/gopkg/tokenx"
 )
@@ -41,13 +42,13 @@ type Payload struct {
 // 对应哨兵——调用方既能 errors.Is 本包哨兵，也能判上游错误族，无需匹配文本。
 var (
 	// ErrBadSignature 签名不符（密钥错/被篡改）。
-	ErrBadSignature = fmt.Errorf("invalid execution token signature: %w", tokenx.ErrBadMAC)
+	ErrBadSignature = ekiterrors.Wrap(tokenx.ErrBadMAC, "invalid execution token signature")
 	// ErrTokenExpired 已过时效。
-	ErrTokenExpired = fmt.Errorf("execution token expired: %w", tokenx.ErrExpired)
+	ErrTokenExpired = ekiterrors.Wrap(tokenx.ErrExpired, "execution token expired")
 	// ErrBadTokenForm 形态非法（分段/MAC 编码/载荷 JSON/缺 exp）。
-	ErrBadTokenForm = fmt.Errorf("invalid execution token format (expected payload.mac): %w", tokenx.ErrBadToken)
+	ErrBadTokenForm = ekiterrors.Wrap(tokenx.ErrBadToken, "invalid execution token format (expected payload.mac)")
 	// ErrSecretMissing 审批密钥未配置（fail-closed）。
-	ErrSecretMissing = fmt.Errorf("approval secret 未配置: %w", tokenx.ErrNoSecret)
+	ErrSecretMissing = ekiterrors.Wrap(tokenx.ErrNoSecret, "approval secret 未配置")
 )
 
 // CanonicalCmdHash 命令集规范化哈希：逐条 TrimSpace 后以 "\n" join，sha256 hex 小写
@@ -84,10 +85,10 @@ func Verify(secret, token, host, approvalID string, cmds []string, now time.Time
 		p.ExpiresAt = exp // VerifyAt 已判过形态；这里只回读给审计/回执
 	}
 	if p.Host != host {
-		return Payload{}, fmt.Errorf("execution token is bound to host %q, refusing to run on %q", p.Host, host)
+		return Payload{}, ekiterrors.Newf("execution token is bound to host %q, refusing to run on %q", p.Host, host)
 	}
 	if p.ApprovalID != approvalID {
-		return Payload{}, fmt.Errorf("execution token is bound to approval_id %s, got %s", p.ApprovalID, approvalID)
+		return Payload{}, ekiterrors.Newf("execution token is bound to approval_id %s, got %s", p.ApprovalID, approvalID)
 	}
 	if want := CanonicalCmdHash(cmds); p.CmdHash != want {
 		return Payload{}, errors.New("execution token does not match the submitted commands (cmd_hash mismatch): commands must be executed verbatim as approved")

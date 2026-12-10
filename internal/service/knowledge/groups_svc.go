@@ -23,12 +23,13 @@ package knowledge
 
 import (
 	"bufio"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/oagentkit/textx/textutil"
 
@@ -313,7 +314,7 @@ type PromoteResult struct {
 // 覆盖等于丢内容。
 func PromoteCase(dir string, srcPath string, name string, content string) (*PromoteResult, error) {
 	if dir == "" {
-		return nil, fmt.Errorf("知识库未配置")
+		return nil, ekiterrors.New("知识库未配置")
 	}
 	docs := ListDocs(dir)
 	var src *DocEntry
@@ -324,14 +325,14 @@ func PromoteCase(dir string, srcPath string, name string, content string) (*Prom
 		}
 	}
 	if src == nil {
-		return nil, fmt.Errorf("源文档不存在: %s", srcPath)
+		return nil, ekiterrors.Newf("源文档不存在: %s", srcPath)
 	}
 	if src.Source != "cases" {
-		return nil, fmt.Errorf("只能提升案例文档（源为 %s）", src.Source)
+		return nil, ekiterrors.Newf("只能提升案例文档（源为 %s）", src.Source)
 	}
 	target := sanitizeDocName(name)
 	if target == "" {
-		return nil, fmt.Errorf("手册名非法")
+		return nil, ekiterrors.New("手册名非法")
 	}
 	if strings.TrimSpace(content) == "" {
 		// 未指定正文 ⇒ 取案例正文（剥掉案例标题行与会话脚手架段）。
@@ -342,11 +343,11 @@ func PromoteCase(dir string, srcPath string, name string, content string) (*Prom
 		content = manualBodyFromCase(string(b))
 	}
 	if strings.TrimSpace(content) == "" {
-		return nil, fmt.Errorf("手册内容为空")
+		return nil, ekiterrors.New("手册内容为空")
 	}
 	full := filepath.Join(dir, filepath.FromSlash(target))
 	if _, err := os.Stat(full); err == nil {
-		return nil, fmt.Errorf("同名文档已存在: %s", target)
+		return nil, ekiterrors.Newf("同名文档已存在: %s", target)
 	}
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 		return nil, err

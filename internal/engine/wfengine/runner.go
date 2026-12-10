@@ -2,7 +2,8 @@ package wfengine
 
 import (
 	"context"
-	"fmt"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/yi-nology/goagent-runtime/workflow"
 
@@ -40,10 +41,10 @@ type Runner struct {
 // NewRunner 装配执行入口（装配期校验，fail fast）。
 func NewRunner(binder Binder, deps Deps) (*Runner, error) {
 	if binder == nil {
-		return nil, fmt.Errorf("wfengine: 缺执行面装配（nil Binder = 没有可用的存储/所有权）")
+		return nil, ekiterrors.New("wfengine: 缺执行面装配（nil Binder = 没有可用的存储/所有权）")
 	}
 	if deps.Agent == nil && deps.Tool == nil {
-		return nil, fmt.Errorf("wfengine: Agent 与 Tool 执行体至少注入一个（零执行体 = 图必然失败）")
+		return nil, ekiterrors.New("wfengine: Agent 与 Tool 执行体至少注入一个（零执行体 = 图必然失败）")
 	}
 	return &Runner{binder: binder, deps: deps}, nil
 }
@@ -56,7 +57,7 @@ func NewRunner(binder Binder, deps Deps) (*Runner, error) {
 // 调用方应按 Result 读面呈现，错误只作判据。
 func (r *Runner) Run(ctx context.Context, runID string, def agents.ChainDef, input string) (*workflow.Result, error) {
 	if runID == "" {
-		return nil, fmt.Errorf("wfengine: runID 不能为空（所有权与快照都按它定位）")
+		return nil, ekiterrors.New("wfengine: runID 不能为空（所有权与快照都按它定位）")
 	}
 	g, err := Compile(def, r.deps)
 	if err != nil {
@@ -64,7 +65,7 @@ func (r *Runner) Run(ctx context.Context, runID string, def agents.ChainDef, inp
 	}
 	app, err := r.binder.Bind(g)
 	if err != nil {
-		return nil, fmt.Errorf("wfengine: 装配执行入口失败（工作流 %q）: %w", def.Slug, err)
+		return nil, ekiterrors.Wrapf(err, "wfengine: 装配执行入口失败（工作流 %q）", def.Slug)
 	}
 	return app.Run(ctx, runID, workflow.Values{"input": workflow.String(input)})
 }

@@ -6,12 +6,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-	kdispatch "github.com/yi-nology/goagent-kernel/dispatch"
 	"strings"
 	"syscall"
 	"testing"
 	"testing/fstest"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	ekiterrors "github.com/oekit/pkg/errors"
+	kdispatch "github.com/yi-nology/goagent-kernel/dispatch"
 
 	"github.com/glebarez/sqlite"
 	mcpgk "github.com/mark3labs/mcp-go/mcp"
@@ -174,15 +176,15 @@ func TestDispatchErrorClassProtocolLayer(t *testing.T) {
 	// JSON-RPC 哨兵：参数非法 / 方法不存在。
 	// 上游判「不可重试」，但本仓的「重试」是**换专家**——换专家可能构造出正确参数、
 	// 可能改用别的工具 ⇒ 归 other（同域重试一次，不跨域），不是终态。
-	if got := dispatchErrorClass(fmt.Errorf("调用失败: %w", mcpgk.ErrInvalidParams)); got != string(kdispatch.ClassOther) {
+	if got := dispatchErrorClass(ekiterrors.Wrapf(mcpgk.ErrInvalidParams, "调用失败")); got != string(kdispatch.ClassOther) {
 		t.Fatalf("invalid_params 应为 other，得到 %s", got)
 	}
-	if got := dispatchErrorClass(fmt.Errorf("调用失败: %w", mcpgk.ErrMethodNotFound)); got != string(kdispatch.ClassOther) {
+	if got := dispatchErrorClass(ekiterrors.Wrapf(mcpgk.ErrMethodNotFound, "调用失败")); got != string(kdispatch.ClassOther) {
 		t.Fatalf("method_not_found 应为 other，得到 %s", got)
 	}
 	// 网络层：连接被拒 → 不可达 → transient。**不靠文案里的 refused**——中文文案
 	// 「连接被拒绝」会落 fatal 词表的「拒绝」，只有类型才判得对。
-	if got := dispatchErrorClass(fmt.Errorf("拉取失败: %w", syscall.ECONNREFUSED)); got != string(kdispatch.ClassTransient) {
+	if got := dispatchErrorClass(ekiterrors.Wrapf(syscall.ECONNREFUSED, "拉取失败")); got != string(kdispatch.ClassTransient) {
 		t.Fatalf("ECONNREFUSED 应为 transient，得到 %s", got)
 	}
 	// 类型压过文案：类型说瞬态、文案说权限 ⇒ 听类型的（文案会被改写，类型不会）。

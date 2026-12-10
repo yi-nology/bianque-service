@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/events"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"runtime/debug"
 	"sync"
 	"time"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/events"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"gorm.io/gorm"
 
@@ -80,7 +82,7 @@ func (r *Recovery) RecoverPanic(ctx context.Context, sess *model.Session) {
 	if rec == nil {
 		return
 	}
-	perr := fmt.Errorf("编排内部错误(panic): %v", rec)
+	perr := ekiterrors.Newf("编排内部错误(panic): %v", rec)
 	r.c.Logf("session=%s %v\n%s", sess.SessionID, perr, debug.Stack())
 	// panic 点 ctx 可能已取消（如工具层 panic 于取消竞态中）——终态写入用脱离 ctx 保证落库。
 	dctx, dcancel := contract.DetachedCtx()
@@ -162,7 +164,7 @@ func (r *Recovery) RecoverApproved(ctx context.Context) error {
 				continue
 			}
 			_, _ = repo.TransitionStep(ctx, db, a.StepID, contract.StepWaitingApproval, contract.ApprovalToStep(a.Status))
-			r.finishSessionFailed(ctx, sess, fmt.Errorf(
+			r.finishSessionFailed(ctx, sess, ekiterrors.Newf(
 				"会话中断且审批已终态（%s）：按 deny by default 收敛为失败。该轮已结束；"+
 					"若继续追问会重开新轮并重新分析（届时本结论会被新轮结论替换）", a.Status))
 		default: // pending：活流程等待中
@@ -508,7 +510,7 @@ func (r *Recovery) resumeApproved(ctx context.Context, db *gorm.DB, sess *model.
 
 	var plan protocol.Report
 	if err := json.Unmarshal(a.PlanReport, &plan); err != nil {
-		r.finishSessionFailed(ctx, sess, fmt.Errorf("恢复失败：方案快照解析: %w", err))
+		r.finishSessionFailed(ctx, sess, ekiterrors.Wrap(err, "恢复失败：方案快照解析"))
 		return
 	}
 	planStepID := uint64(0)
@@ -524,7 +526,7 @@ func (r *Recovery) resumeApproved(ctx context.Context, db *gorm.DB, sess *model.
 	}
 	status, token, _, err := r.c.Deps().Gate.AwaitDecision(ctx, a.ApprovalID) // approved → 立即返回推导 token
 	if err != nil || status != model.ApprovalApproved {
-		r.finishSessionFailed(ctx, sess, fmt.Errorf("恢复失败：审批凭据不可用（status=%s err=%v）", status, err))
+		r.finishSessionFailed(ctx, sess, ekiterrors.Newf("恢复失败：审批凭据不可用（status=%s err=%v）", status, err))
 		return
 	}
 	final, xerr := r.c.Planner().ExecuteAndVerify(ctx, sess, planStepID, a.ApprovalID, &plan, token)

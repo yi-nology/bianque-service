@@ -7,10 +7,11 @@ package agents
 
 import (
 	"embed"
-	"fmt"
 	"io/fs"
 	"slices"
 	"strings"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	agentrun "github.com/oagentkit/agent/agentrun"
 	skill "github.com/oagentkit/skillkit/skill"
@@ -188,35 +189,35 @@ func NewRegistry(defs []*AgentDef, maxDepth int) (*Registry, error) {
 	reg := &Registry{bySlug: make(map[string]*AgentDef, len(defs)), maxDepth: maxDepth}
 	for _, def := range defs {
 		if def.Slug == "" || def.Name == "" || def.Layer == "" {
-			return nil, fmt.Errorf("def 缺少 slug/name/layer: %+v", def)
+			return nil, ekiterrors.Newf("def 缺少 slug/name/layer: %+v", def)
 		}
 		switch def.Kind {
 		case KindEngine, KindLLM, KindStub:
 		default:
-			return nil, fmt.Errorf("%s: kind 非法 %q（engine|llm|stub）", def.Slug, def.Kind)
+			return nil, ekiterrors.Newf("%s: kind 非法 %q（engine|llm|stub）", def.Slug, def.Kind)
 		}
 		if def.Kind == KindLLM && def.PromptFile == "" {
-			return nil, fmt.Errorf("%s: kind=llm 必须声明 prompt_file", def.Slug)
+			return nil, ekiterrors.Newf("%s: kind=llm 必须声明 prompt_file", def.Slug)
 		}
 		if def.Kind != KindLLM && len(def.PromptIncludes) > 0 {
-			return nil, fmt.Errorf("%s: prompt_includes 仅 kind=llm 支持", def.Slug)
+			return nil, ekiterrors.Newf("%s: prompt_includes 仅 kind=llm 支持", def.Slug)
 		}
 		if def.Kind == KindLLM && def.MaxIterations <= 0 {
-			return nil, fmt.Errorf("%s: kind=llm 必须声明正整数 max_iterations", def.Slug)
+			return nil, ekiterrors.Newf("%s: kind=llm 必须声明正整数 max_iterations", def.Slug)
 		}
 		// 算术下界，不是经验值（oagentkit/agent v0.14.0 MinIterationsForToolRound）：
 		// 声明了工具面就至少要「一次工具调用 + 一次终稿」= 2 次模型调用，预算小于它
 		// 必然在第一次调工具那轮耗尽。宁可启动即拒——不拒的话症状是派发后终报
 		// 「未产出最终文本」，看着像模型失语，实际是配置算错了（agent#60 的形态）。
 		if def.Kind == KindLLM && len(def.Tools) > 0 && def.MaxIterations < agentrun.MinIterationsForToolRound {
-			return nil, fmt.Errorf("%s: max_iterations=%d 不足以完成一轮工具调用（需 ≥ %d——该值计模型调用次数含终稿轮，不是工具轮数）",
+			return nil, ekiterrors.Newf("%s: max_iterations=%d 不足以完成一轮工具调用（需 ≥ %d——该值计模型调用次数含终稿轮，不是工具轮数）",
 				def.Slug, def.MaxIterations, agentrun.MinIterationsForToolRound)
 		}
 		if def.TargetScope != "" && def.TargetScope != TargetScopeNone {
-			return nil, fmt.Errorf("%s: target_scope 非法 %q（当前仅 none=免主机/集群目标确认）", def.Slug, def.TargetScope)
+			return nil, ekiterrors.Newf("%s: target_scope 非法 %q（当前仅 none=免主机/集群目标确认）", def.Slug, def.TargetScope)
 		}
 		if _, dup := reg.bySlug[def.Slug]; dup {
-			return nil, fmt.Errorf("slug 重复: %s", def.Slug)
+			return nil, ekiterrors.Newf("slug 重复: %s", def.Slug)
 		}
 		reg.bySlug[def.Slug] = def
 		reg.order = append(reg.order, def.Slug)
@@ -225,7 +226,7 @@ func NewRegistry(defs []*AgentDef, maxDepth int) (*Registry, error) {
 	for _, def := range defs {
 		for _, target := range def.DispatchAllow {
 			if _, ok := reg.bySlug[target]; !ok {
-				return nil, fmt.Errorf("悬空 dispatch_allow 引用: %s → %s（目标未注册）", def.Slug, target)
+				return nil, ekiterrors.Newf("悬空 dispatch_allow 引用: %s → %s（目标未注册）", def.Slug, target)
 			}
 		}
 	}
@@ -233,7 +234,7 @@ func NewRegistry(defs []*AgentDef, maxDepth int) (*Registry, error) {
 	if maxDepth > 0 {
 		for _, def := range defs {
 			if depth := longestChain(reg, def.Slug, map[string]bool{}); depth > maxDepth {
-				return nil, fmt.Errorf("%s 静态最深链 %d 超过 MaxDepth %d", def.Slug, depth, maxDepth)
+				return nil, ekiterrors.Newf("%s 静态最深链 %d 超过 MaxDepth %d", def.Slug, depth, maxDepth)
 			}
 		}
 	}
@@ -389,29 +390,29 @@ func (r *Registry) EnvNotes() string { return r.envNotes }
 func (r *Registry) Prompt(slug string) (string, error) {
 	def, ok := r.bySlug[slug]
 	if !ok {
-		return "", fmt.Errorf("未注册的 agent: %s", slug)
+		return "", ekiterrors.Newf("未注册的 agent: %s", slug)
 	}
 	if def.Kind != KindLLM {
-		return "", fmt.Errorf("%s: kind=%s 无 prompt", slug, def.Kind)
+		return "", ekiterrors.Newf("%s: kind=%s 无 prompt", slug, def.Kind)
 	}
 	main, err := resolveAsset(r.assets, def, def.PromptFile)
 	if err != nil {
-		return "", fmt.Errorf("%s: %w", slug, err)
+		return "", ekiterrors.Wrapf(err, "%s", slug)
 	}
 	data, err := fs.ReadFile(r.assets, main)
 	if err != nil {
-		return "", fmt.Errorf("读取 prompt %s: %w", def.PromptFile, err)
+		return "", ekiterrors.Wrapf(err, "读取 prompt %s", def.PromptFile)
 	}
 	var prompt strings.Builder
 	prompt.WriteString(string(data))
 	for _, inc := range def.PromptIncludes {
 		ip, err := resolveAsset(r.assets, def, inc)
 		if err != nil {
-			return "", fmt.Errorf("%s: %w", slug, err)
+			return "", ekiterrors.Wrapf(err, "%s", slug)
 		}
 		idata, err := fs.ReadFile(r.assets, ip)
 		if err != nil {
-			return "", fmt.Errorf("读取 prompt include %s: %w", inc, err)
+			return "", ekiterrors.Wrapf(err, "读取 prompt include %s", inc)
 		}
 		prompt.WriteString("\n\n---\n\n" + string(idata))
 	}

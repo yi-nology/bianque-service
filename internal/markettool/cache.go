@@ -33,6 +33,8 @@ import (
 	"sync"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"git.enjoye.top/enjoydream/bianque/internal/logging"
 	"github.com/oekit/pkg/encoding"
 )
@@ -90,7 +92,7 @@ func fetchViaCache(url, ref, root string, ttl time.Duration) (string, func(), er
 	}
 	if err := writeCacheMarker(tmp); err != nil {
 		os.RemoveAll(tmp)
-		return "", nil, fmt.Errorf("缓存标记写入失败: %w", err)
+		return "", nil, ekiterrors.Wrap(err, "缓存标记写入失败")
 	}
 	// 原子换新：旧条目先删，rename 同 fs 原子。rename 失败且目标已在 = 多进程
 	// 并发下他进程已换新 → 直接用现目录（谁新用谁，不再比 marker）。
@@ -100,7 +102,7 @@ func fetchViaCache(url, ref, root string, ttl time.Duration) (string, func(), er
 		if info, serr := os.Stat(entry); serr == nil && info.IsDir() {
 			return entry, func() {}, nil
 		}
-		return "", nil, fmt.Errorf("缓存目录换新失败: %w", err)
+		return "", nil, ekiterrors.Wrap(err, "缓存目录换新失败")
 	}
 	return entry, func() {}, nil
 }

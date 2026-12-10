@@ -16,6 +16,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/cloudwego/eino/components/model"
 	agentkitrouter "github.com/oagentkit/agent/router"
 
@@ -39,7 +41,7 @@ func (r *IntentRouter) isChainSlug(slug string) bool {
 // 构造参数），重建失败保留旧门槛与旧面（与 SwapPlug 同一回滚语义）。
 func (r *IntentRouter) SetMinConfidence(v float64) error {
 	if v <= 0 || v >= 1 {
-		return fmt.Errorf("意图置信度门槛非法: %v（须 0-1 开区间）", v)
+		return ekiterrors.Newf("意图置信度门槛非法: %v（须 0-1 开区间）", v)
 	}
 	old := r.minConfidence()
 	r.minConf.Store(v)
@@ -81,7 +83,7 @@ func (r *IntentRouter) buildFace(enabledFn func(string) bool) (*llmFace, error) 
 		Name:        "concept",
 		Description: "纯概念问答（如'什么是 LVM'），不产出脚本/命令，也不涉及具体主机",
 		Handle: func(ctx context.Context, input string) (string, error) {
-			return "", fmt.Errorf("intent: 路由 %q 的 Handle 不应被调用（只取 Decision）", "concept")
+			return "", ekiterrors.Newf("intent: 路由 %q 的 Handle 不应被调用（只取 Decision）", "concept")
 		},
 	})
 	rr, err := agentkitrouter.New(&agentkitrouter.Config{
@@ -89,7 +91,7 @@ func (r *IntentRouter) buildFace(enabledFn func(string) bool) (*llmFace, error) 
 		Routes: routes, MinConfidence: r.minConfidence(), Slots: routerSlots(r.table),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("LLM 候选面重建失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "LLM 候选面重建失败")
 	}
 	return &llmFace{router: rr, byPath: byPath}, nil
 }
@@ -151,7 +153,7 @@ func (r *IntentRouter) classifyFollowupFace(ctx context.Context, input, lower, h
 		routes = append(routes, agentkitrouter.Route{
 			Name: name, Description: cr.Desc,
 			Handle: func(ctx context.Context, input string) (string, error) {
-				return "", fmt.Errorf("intent: 路由 %q 的 Handle 不应被调用（只取 Decision）", name)
+				return "", ekiterrors.Newf("intent: 路由 %q 的 Handle 不应被调用（只取 Decision）", name)
 			},
 		})
 	}
@@ -159,7 +161,7 @@ func (r *IntentRouter) classifyFollowupFace(ctx context.Context, input, lower, h
 		Name:        "concept",
 		Description: "纯概念问答（如'什么是 LVM'），不产出脚本/命令，也不涉及具体主机",
 		Handle: func(ctx context.Context, input string) (string, error) {
-			return "", fmt.Errorf("intent: 路由 %q 的 Handle 不应被调用（只取 Decision）", "concept")
+			return "", ekiterrors.Newf("intent: 路由 %q 的 Handle 不应被调用（只取 Decision）", "concept")
 		},
 	})
 	if pinned != "" {
@@ -168,7 +170,7 @@ func (r *IntentRouter) classifyFollowupFace(ctx context.Context, input, lower, h
 			Name:        followupStayRouteName,
 			Description: "继续当前会话绑定的专家/当前话题（追问、补充信息、上下文延续时选这个）",
 			Handle: func(ctx context.Context, input string) (string, error) {
-				return "", fmt.Errorf("intent: 路由 %q 的 Handle 不应被调用（只取 Decision）", followupStayRouteName)
+				return "", ekiterrors.Newf("intent: 路由 %q 的 Handle 不应被调用（只取 Decision）", followupStayRouteName)
 			},
 		})
 	}
@@ -275,7 +277,7 @@ func (r *IntentRouter) SetChatModel(m model.BaseChatModel) error {
 	}
 	if err := r.rebuildLLMFace(); err != nil {
 		r.chatModel = old
-		return fmt.Errorf("意图 LLM 面重建失败（保留旧面）: %w", err)
+		return ekiterrors.Wrap(err, "意图 LLM 面重建失败（保留旧面）")
 	}
 	return nil
 }
@@ -294,7 +296,7 @@ func (r *IntentRouter) SwapPlug(p *agents.Plugboard) error {
 	}
 	if err := r.rebuildLLMFace(); err != nil {
 		r.plug.Store(old) // 回滚：旧候选面继续服务
-		return fmt.Errorf("LLM 候选面重建失败（保留旧面）: %w", err)
+		return ekiterrors.Wrap(err, "LLM 候选面重建失败（保留旧面）")
 	}
 	return nil
 }
@@ -415,7 +417,7 @@ func buildRoutes(tbl *agents.RoutingTable, enabled func(string) bool) ([]agentki
 		routes = append(routes, agentkitrouter.Route{
 			Name: name, Description: desc,
 			Handle: func(ctx context.Context, input string) (string, error) {
-				return "", fmt.Errorf("intent: 路由 %q 的 Handle 不应被调用（只取 Decision）", name)
+				return "", ekiterrors.Newf("intent: 路由 %q 的 Handle 不应被调用（只取 Decision）", name)
 			},
 		})
 	}

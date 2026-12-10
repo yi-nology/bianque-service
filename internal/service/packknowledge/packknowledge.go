@@ -12,16 +12,18 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 )
 
 // Sync 原子同步 <packDir>/knowledge → <knowledgeDir>/packs/<pack>/。
 // 返回相对 knowledgeDir 的文档路径（slash），供 Milvus IndexFiles 增量消费。
 func Sync(packDir, knowledgeDir, pack string) ([]string, error) {
 	if pack == "" {
-		return nil, fmt.Errorf("packknowledge: pack 为空")
+		return nil, ekiterrors.New("packknowledge: pack 为空")
 	}
 	if knowledgeDir == "" {
-		return nil, fmt.Errorf("packknowledge: knowledgeDir 为空")
+		return nil, ekiterrors.New("packknowledge: knowledgeDir 为空")
 	}
 	src := filepath.Join(packDir, "knowledge")
 	info, err := os.Stat(src)
@@ -30,10 +32,10 @@ func Sync(packDir, knowledgeDir, pack string) ([]string, error) {
 		return Remove(knowledgeDir, pack)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("packknowledge: 读取 %s: %w", src, err)
+		return nil, ekiterrors.Wrapf(err, "packknowledge: 读取 %s", src)
 	}
 	if !info.IsDir() {
-		return nil, fmt.Errorf("packknowledge: %s 不是目录", src)
+		return nil, ekiterrors.Newf("packknowledge: %s 不是目录", src)
 	}
 	dst := filepath.Join(knowledgeDir, "packs", pack)
 	tmp := fmt.Sprintf("%s.tmp-%d", dst, time.Now().UnixNano())
@@ -44,7 +46,7 @@ func Sync(packDir, knowledgeDir, pack string) ([]string, error) {
 	}
 	if err := os.RemoveAll(dst); err != nil {
 		_ = os.RemoveAll(tmp)
-		return nil, fmt.Errorf("packknowledge: 清理旧缓存 %s: %w", dst, err)
+		return nil, ekiterrors.Wrapf(err, "packknowledge: 清理旧缓存 %s", dst)
 	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		_ = os.RemoveAll(tmp)
@@ -52,7 +54,7 @@ func Sync(packDir, knowledgeDir, pack string) ([]string, error) {
 	}
 	if err := os.Rename(tmp, dst); err != nil {
 		_ = os.RemoveAll(tmp)
-		return nil, fmt.Errorf("packknowledge: 激活缓存 %s: %w", dst, err)
+		return nil, ekiterrors.Wrapf(err, "packknowledge: 激活缓存 %s", dst)
 	}
 	return listDocs(dst, pack), nil
 }
@@ -65,7 +67,7 @@ func Remove(knowledgeDir, pack string) ([]string, error) {
 	dst := filepath.Join(knowledgeDir, "packs", pack)
 	files := listDocs(dst, pack)
 	if err := os.RemoveAll(dst); err != nil {
-		return nil, fmt.Errorf("packknowledge: 删除 %s: %w", dst, err)
+		return nil, ekiterrors.Wrapf(err, "packknowledge: 删除 %s", dst)
 	}
 	return files, nil
 }

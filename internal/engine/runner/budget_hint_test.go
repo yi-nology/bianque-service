@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/oagentkit/agent/agentrun"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
@@ -21,7 +23,7 @@ import (
 func TestBudgetAnnotatedNamesConfigField(t *testing.T) {
 	def := &agents.AgentDef{Slug: "specialists/k8s-health", MaxIterations: 3}
 	// 上游会在两条消息之间包装（iterationBudgetError 逐字透传），故用 %w 造同样形态。
-	err := fmt.Errorf("agentrun: 调用失败: %w", agentrun.ErrIterationBudgetExhausted)
+	err := ekiterrors.Wrapf(agentrun.ErrIterationBudgetExhausted, "agentrun: 调用失败")
 
 	got := budgetAnnotated(def, err)
 	if got == nil {

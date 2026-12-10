@@ -4,14 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-	rpt "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/report"
-	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
-	ekiterrors "github.com/oekit/pkg/errors"
 	"runtime/debug"
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	rpt "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/report"
+	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/cloudwego/eino/components/tool"
 	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
@@ -79,13 +80,13 @@ func (e *Engine) runFanoutChild(ctx context.Context, sess *model.Session, parent
 	defer func() {
 		if r := recover(); r != nil {
 			e.c.Logf("session=%s 子环节 %s panic 就地收敛: %v\n%s", sess.SessionID, slug, r, debug.Stack())
-			d := rpt.DegradedReport(slug, fmt.Errorf("子环节 panic: %v", r))
+			d := rpt.DegradedReport(slug, ekiterrors.Newf("子环节 panic: %v", r))
 			rep = &d
 		}
 	}()
 	_, r, err := e.RunAgentStep(ctx, sess, parent, seq, caller, slug, stepType, instruction, depth, nil, opts...)
 	if err != nil || r == nil {
-		d := rpt.DegradedReport(slug, fmt.Errorf("子环节失败: %v", err))
+		d := rpt.DegradedReport(slug, ekiterrors.Newf("子环节失败: %v", err))
 		return &d
 	}
 	return r
@@ -138,7 +139,7 @@ func (e *Engine) RunAgentStep(ctx context.Context, sess *model.Session, parent *
 	db := e.c.Deps().DB
 	def, ok := e.c.Deps().Reg.Get(slug)
 	if !ok {
-		return nil, nil, fmt.Errorf("未注册的 agent: %s", slug)
+		return nil, nil, ekiterrors.Newf("未注册的 agent: %s", slug)
 	}
 
 	// 插拔兜底闸（spec §4 闸门 4·最后防线）：所有 agent 步骤的公共入口统一拦截——覆盖
@@ -148,7 +149,7 @@ func (e *Engine) RunAgentStep(ctx context.Context, sess *model.Session, parent *
 		step := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID, ParentStepID: parent,
 			Seq: seq, AgentSlug: slug, StepType: stepType, Depth: depth, Status: stepCreated}
 		if err := repo.CreateStep(ctx, db, step); err != nil {
-			return nil, nil, fmt.Errorf("创建环节失败: %w", err)
+			return nil, nil, ekiterrors.Wrap(err, "创建环节失败")
 		}
 		stepID := step.ID
 		// 拒绝原因区分全局停用与本人可用面关闭（批次六百二十六）：处置动作不同——
@@ -164,7 +165,7 @@ func (e *Engine) RunAgentStep(ctx context.Context, sess *model.Session, parent *
 			"caller": caller, "callee": slug, "reason": reason, "policy": policy,
 		})
 		e.settleAgentStep(ctx, sess, stepID, slug, "", stepFailed, msg)
-		return step, nil, fmt.Errorf("专家 %s 不可用（%s）", slug, reason)
+		return step, nil, ekiterrors.Newf("专家 %s 不可用（%s）", slug, reason)
 	}
 
 	// 会话内原子取号（批次一百四十九）：seq 跨轮累加——多轮持续对话此前每轮从传入
@@ -178,7 +179,7 @@ func (e *Engine) RunAgentStep(ctx context.Context, sess *model.Session, parent *
 		Seq: seq, AgentSlug: slug, StepType: stepType, Depth: depth, Status: stepCreated,
 	}
 	if err := repo.CreateStep(ctx, db, step); err != nil {
-		return nil, nil, fmt.Errorf("创建环节失败: %w", err)
+		return nil, nil, ekiterrors.Wrap(err, "创建环节失败")
 	}
 	stepID := step.ID
 	sid, cid := sess.SessionID, sess.CaseID
@@ -198,7 +199,7 @@ func (e *Engine) RunAgentStep(ctx context.Context, sess *model.Session, parent *
 		return step, nil, err
 	}
 	if _, err := repo.TransitionStep(ctx, db, stepID, stepCreated, stepRunning); err != nil {
-		return step, nil, fmt.Errorf("环节启动失败: %w", err)
+		return step, nil, ekiterrors.Wrap(err, "环节启动失败")
 	}
 	startPayload := map[string]any{"agent": slug, "depth": depth}
 	if so.Label != "" {
@@ -224,7 +225,7 @@ func (e *Engine) RunAgentStep(ctx context.Context, sess *model.Session, parent *
 		report, runErr = e.runLLMStep(ctx, sess, slug, instruction, depth, stepID, sid, cid,
 			artifacts, so.PinnedSkills, so.ArtifactsView, identityAborted)
 	default:
-		runErr = fmt.Errorf("%s: kind=%s 由调度器直接驱动，不经 RunAgentStep", slug, def.Kind)
+		runErr = ekiterrors.Newf("%s: kind=%s 由调度器直接驱动，不经 RunAgentStep", slug, def.Kind)
 	}
 
 	// 环节终态写上下文：取消/接管路径编排 ctx 已取消，GORM 直接中止查询——终态写若
@@ -255,7 +256,7 @@ func (e *Engine) RunAgentStep(ctx context.Context, sess *model.Session, parent *
 		// 身份守卫 abort_step 强制收敛：区分于普通失败的明确话术（污染内容已在调用边界
 		// 拒绝，但 checksum 级错配不可自纠——整环降级待人工复核，审计可回放 violation 事件）。
 		if identityAborted.Load() {
-			runErr = fmt.Errorf("工具身份校验违规（checksum_mismatch），环节强制收敛待人工复核: %w", runErr)
+			runErr = ekiterrors.Wrap(runErr, "工具身份校验违规（checksum_mismatch），环节强制收敛待人工复核")
 		} else if ctx.Err() == nil && ekiterrors.Is(runErr, context.DeadlineExceeded) {
 			// 超时强制收敛：区分于普通失败的明确话术（用户看到的报告卡/事件文案）。
 			// 有效上限=派发作用域覆盖（stepTimeoutFromCtx）优先，全局 StepTimeout 兜底。
@@ -264,7 +265,7 @@ func (e *Engine) RunAgentStep(ctx context.Context, sess *model.Session, parent *
 				limit = v
 			}
 			if limit > 0 {
-				runErr = fmt.Errorf("环节运行超时（>%s），引擎强制收敛", limit)
+				runErr = ekiterrors.Newf("环节运行超时（>%s），引擎强制收敛", limit)
 			}
 		}
 		// 粘性失败改派（策略解析/候选排序见 dispatch.go stickyFailover）。
@@ -295,7 +296,7 @@ func (e *Engine) RunAgentStep(ctx context.Context, sess *model.Session, parent *
 // ToolsForServer 从 MCP 池取指定 server 的工具（真执行用）。
 func (e *Engine) ToolsForServer(ctx context.Context, server string, allow []string) (tool.BaseTool, error) {
 	if e.c.Deps().Pool == nil {
-		return nil, fmt.Errorf("MCP 池未装配")
+		return nil, ekiterrors.New("MCP 池未装配")
 	}
 	specs := []agentkitmcp.ToolSpec{mcpclient.ToolSpecFor(server, allow)}
 	res, err := e.c.Deps().Pool.Tools(ctx, specs)
@@ -306,7 +307,7 @@ func (e *Engine) ToolsForServer(ctx context.Context, server string, allow []stri
 		return nil, ferr
 	}
 	if len(res.Tools) == 0 {
-		return nil, fmt.Errorf("server %q 未返回工具", server)
+		return nil, ekiterrors.Newf("server %q 未返回工具", server)
 	}
 	return res.Tools[0], nil
 }

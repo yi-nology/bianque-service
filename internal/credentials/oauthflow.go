@@ -10,12 +10,13 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	ekituidgen "github.com/oekit/authx/uidgen"
 )
@@ -55,22 +56,22 @@ func NewFlow() *Flow {
 func (f *Flow) AuthorizeURL(ctx context.Context, store *Store, instance, redirectURI string) (string, error) {
 	row, err := store.Get(ctx, instance)
 	if err != nil {
-		return "", fmt.Errorf("凭证实例 %q 不存在", instance)
+		return "", ekiterrors.Newf("凭证实例 %q 不存在", instance)
 	}
 	if row.Type != OAuth2TypeName {
-		return "", fmt.Errorf("实例 %s 类型为 %s，授权流仅适用 %s 类型", instance, row.Type, OAuth2TypeName)
+		return "", ekiterrors.Newf("实例 %s 类型为 %s，授权流仅适用 %s 类型", instance, row.Type, OAuth2TypeName)
 	}
 	if !row.Enabled {
-		return "", fmt.Errorf("实例 %s 已禁用", instance)
+		return "", ekiterrors.Newf("实例 %s 已禁用", instance)
 	}
 	fields, err := store.DecryptFields(ctx, row)
 	if err != nil {
-		return "", fmt.Errorf("实例字段解密失败: %w", err)
+		return "", ekiterrors.Wrap(err, "实例字段解密失败")
 	}
 	authorizeURL := strings.TrimSpace(fields["authorize_url"])
 	clientID := strings.TrimSpace(fields["client_id"])
 	if authorizeURL == "" || clientID == "" {
-		return "", fmt.Errorf("实例 %s 缺 authorize_url/client_id 字段", instance)
+		return "", ekiterrors.Newf("实例 %s 缺 authorize_url/client_id 字段", instance)
 	}
 	// state/PKCE verifier 随机源（批次四百七十九收编 uidgen.RandomHex 单源）。
 	state := ekituidgen.RandomHex(16)
@@ -89,7 +90,7 @@ func (f *Flow) AuthorizeURL(ctx context.Context, store *Store, instance, redirec
 
 	u, err := url.Parse(authorizeURL)
 	if err != nil {
-		return "", fmt.Errorf("authorize_url 非法: %w", err)
+		return "", ekiterrors.Wrap(err, "authorize_url 非法")
 	}
 	q := u.Query()
 	q.Set("response_type", "code")
@@ -110,7 +111,7 @@ func (f *Flow) AuthorizeURL(ctx context.Context, store *Store, instance, redirec
 // 返回实例名（自动关闭页展示用）；错误细节只进日志由调用方承担。
 func (f *Flow) CompleteExchange(ctx context.Context, store *Store, code, state, redirectURI string) (string, error) {
 	if code == "" || state == "" {
-		return "", fmt.Errorf("回调缺少 code/state")
+		return "", ekiterrors.New("回调缺少 code/state")
 	}
 	f.mu.Lock()
 	p, ok := f.pending[state]
@@ -122,10 +123,10 @@ func (f *Flow) CompleteExchange(ctx context.Context, store *Store, code, state, 
 	}
 	f.mu.Unlock()
 	if !ok {
-		return "", fmt.Errorf("授权单不存在或已消费")
+		return "", ekiterrors.New("授权单不存在或已消费")
 	}
 	if f.now().After(p.expiry) {
-		return "", fmt.Errorf("授权单已过期，请重新发起授权")
+		return "", ekiterrors.New("授权单已过期，请重新发起授权")
 	}
 	fields, err := f.exchange(ctx, store, p.instance, url.Values{
 		"grant_type":    {"authorization_code"},
@@ -137,7 +138,7 @@ func (f *Flow) CompleteExchange(ctx context.Context, store *Store, code, state, 
 		return p.instance, err
 	}
 	if _, err := store.Update(ctx, p.instance, fields, nil); err != nil {
-		return p.instance, fmt.Errorf("token 回写失败: %w", err)
+		return p.instance, ekiterrors.Wrap(err, "token 回写失败")
 	}
 	return p.instance, nil
 }
@@ -150,14 +151,14 @@ func (f *Flow) Refresh(ctx context.Context, store *Store, instance string) error
 		return err
 	}
 	if row.Type != OAuth2TypeName {
-		return fmt.Errorf("实例 %s 非 %s 类型", instance, OAuth2TypeName)
+		return ekiterrors.Newf("实例 %s 非 %s 类型", instance, OAuth2TypeName)
 	}
 	fields, err := store.DecryptFields(ctx, row)
 	if err != nil {
 		return err
 	}
 	if strings.TrimSpace(fields["refresh_token"]) == "" {
-		return fmt.Errorf("实例 %s 无 refresh_token（IdP 未下发或历史授权），请重新授权", instance)
+		return ekiterrors.Newf("实例 %s 无 refresh_token（IdP 未下发或历史授权），请重新授权", instance)
 	}
 	updated, err := f.exchange(ctx, store, instance, url.Values{
 		"grant_type":    {"refresh_token"},
@@ -167,7 +168,7 @@ func (f *Flow) Refresh(ctx context.Context, store *Store, instance string) error
 		return err
 	}
 	if _, err := store.Update(ctx, instance, updated, nil); err != nil {
-		return fmt.Errorf("token 回写失败: %w", err)
+		return ekiterrors.Wrap(err, "token 回写失败")
 	}
 	return nil
 }
@@ -196,7 +197,7 @@ func (f *Flow) exchange(ctx context.Context, store *Store, instance string, form
 	clientID := strings.TrimSpace(fields["client_id"])
 	clientSecret := fields["client_secret"]
 	if tokenURL == "" || clientID == "" || clientSecret == "" {
-		return nil, fmt.Errorf("实例 %s 缺 token_url/client_id/client_secret 字段", instance)
+		return nil, ekiterrors.Newf("实例 %s 缺 token_url/client_id/client_secret 字段", instance)
 	}
 	form.Set("client_id", clientID)
 	form.Set("client_secret", clientSecret)
@@ -208,7 +209,7 @@ func (f *Flow) exchange(ctx context.Context, store *Store, instance string, form
 	req.Header.Set("Accept", "application/json")
 	resp, err := f.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("token 端点不可达: %w", err)
+		return nil, ekiterrors.Wrap(err, "token 端点不可达")
 	}
 	defer resp.Body.Close()
 	var body struct {
@@ -219,14 +220,14 @@ func (f *Flow) exchange(ctx context.Context, store *Store, instance string, form
 		ErrorDesc   string `json:"error_description"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		return nil, fmt.Errorf("token 端点响应非 JSON（status=%d）", resp.StatusCode)
+		return nil, ekiterrors.Newf("token 端点响应非 JSON（status=%d）", resp.StatusCode)
 	}
 	if resp.StatusCode != http.StatusOK || body.AccessToken == "" {
 		desc := body.ErrorDesc
 		if desc == "" {
 			desc = body.Error
 		}
-		return nil, fmt.Errorf("token 交换被拒（status=%d）: %s", resp.StatusCode, desc)
+		return nil, ekiterrors.Newf("token 交换被拒（status=%d）: %s", resp.StatusCode, desc)
 	}
 	out := map[string]string{"access_token": body.AccessToken}
 	if body.RefreshTok != "" {

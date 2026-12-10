@@ -32,6 +32,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 )
 
 // tableRegistration 受管表类型全集。**新增持久化类型必须在此登记**（否则
@@ -272,7 +274,7 @@ func migratedModels(path string) ([]string, error) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, path, nil, 0)
 	if err != nil {
-		return nil, fmt.Errorf("解析 %s 失败: %w", path, err)
+		return nil, ekiterrors.Wrapf(err, "解析 %s 失败", path)
 	}
 	var fn *ast.FuncDecl
 	for _, decl := range file.Decls {

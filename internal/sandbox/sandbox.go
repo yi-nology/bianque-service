@@ -20,6 +20,8 @@ import (
 	"sync"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/yi-nology/goagent-kernel/backend"
 	"github.com/yi-nology/goagent-runtime/containerbackend"
 )
@@ -142,7 +144,7 @@ func (s *Svc) Ensure(ctx context.Context, runKey string) (containerbackend.Sessi
 		}
 		if err := e.sess.Destroy(ctx); err != nil {
 			// 过期对象收场失败 = 泄漏面，不静默；保留登记让下次重试回收。
-			return nil, fmt.Errorf("sandbox: 回收过期会话 %q: %w", runKey, err)
+			return nil, ekiterrors.Wrapf(err, "sandbox: 回收过期会话 %q", runKey)
 		}
 		delete(s.entries, runKey)
 	}
@@ -152,7 +154,7 @@ func (s *Svc) Ensure(ctx context.Context, runKey string) (containerbackend.Sessi
 		ExecutionID: runKey,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("sandbox: 创建会话 %q: %w", runKey, err)
+		return nil, ekiterrors.Wrapf(err, "sandbox: 创建会话 %q", runKey)
 	}
 	s.entries[runKey] = &entry{sess: sess, created: now, used: now}
 	return sess, nil
@@ -182,7 +184,7 @@ func (s *Svc) Destroy(ctx context.Context, runKey string) error {
 		return nil
 	}
 	if err := e.sess.Destroy(ctx); err != nil {
-		return fmt.Errorf("sandbox: 销毁会话 %q: %w", runKey, err)
+		return ekiterrors.Wrapf(err, "sandbox: 销毁会话 %q", runKey)
 	}
 	return nil
 }

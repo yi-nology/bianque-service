@@ -3,11 +3,12 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 )
 
 // Manifest records the managed path set inside the public repo (spec: the
@@ -32,13 +33,13 @@ func loadManifest(publicRepo string, pol *Policy) (*Manifest, error) {
 		return m, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read manifest: %w", err)
+		return nil, ekiterrors.Wrap(err, "read manifest")
 	}
 	if err := json.Unmarshal(raw, m); err != nil {
-		return nil, fmt.Errorf("manifest json: %w", err)
+		return nil, ekiterrors.Wrap(err, "manifest json")
 	}
 	if m.Version != 1 {
-		return nil, fmt.Errorf("manifest version %d unsupported", m.Version)
+		return nil, ekiterrors.Newf("manifest version %d unsupported", m.Version)
 	}
 	return m, nil
 }
@@ -76,7 +77,7 @@ func Apply(publicRepo string, tree map[string][]byte, sha string, pol *Policy) (
 		}
 		full := filepath.Join(publicRepo, p)
 		if err := os.Remove(full); err != nil && !os.IsNotExist(err) {
-			return false, nil, fmt.Errorf("delete %s: %w", p, err)
+			return false, nil, ekiterrors.Wrapf(err, "delete %s", p)
 		}
 		changed = append(changed, "-"+p)
 	}
@@ -94,10 +95,10 @@ func Apply(publicRepo string, tree map[string][]byte, sha string, pol *Policy) (
 			continue
 		}
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			return false, nil, fmt.Errorf("mkdir %s: %w", n, err)
+			return false, nil, ekiterrors.Wrapf(err, "mkdir %s", n)
 		}
 		if err := os.WriteFile(full, tree[n], 0o644); err != nil {
-			return false, nil, fmt.Errorf("write %s: %w", n, err)
+			return false, nil, ekiterrors.Wrapf(err, "write %s", n)
 		}
 		managed = append(managed, n)
 		changed = append(changed, "+"+n)
@@ -119,18 +120,18 @@ func Apply(publicRepo string, tree map[string][]byte, sha string, pol *Policy) (
 // run would corrupt the public repo (acceptance A3, fail-closed).
 func guardSelfSync(sourceRepo, publicRepo string, pol *Policy) error {
 	if publicRepo != "" && filepath.Clean(sourceRepo) == filepath.Clean(publicRepo) {
-		return fmt.Errorf("ossync: source repo equals public repo; refusing self-sync")
+		return ekiterrors.New("ossync: source repo equals public repo; refusing self-sync")
 	}
 	raw, err := os.ReadFile(filepath.Join(sourceRepo, "go.mod"))
 	if err != nil {
-		return fmt.Errorf("read source go.mod: %w", err)
+		return ekiterrors.Wrap(err, "read source go.mod")
 	}
 	for _, line := range strings.Split(string(raw), "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "module ") {
 			mod := strings.TrimSpace(strings.TrimPrefix(line, "module "))
 			if mod == pol.Public.Repo {
-				return fmt.Errorf("ossync: source module %q equals public repo; refusing self-sync", mod)
+				return ekiterrors.Newf("ossync: source module %q equals public repo; refusing self-sync", mod)
 			}
 		}
 	}

@@ -27,6 +27,8 @@ import (
 	"strings"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/glebarez/sqlite"
 	milvusClient "github.com/milvus-io/milvus-sdk-go/v2/client"
 	"gorm.io/gorm"
@@ -68,7 +70,7 @@ func Main(args []string) int {
 	// 在此按组清偿。与 e2e 清理模式互斥（判定轴不同：组键 vs 起源标记）。
 	if *dedupe {
 		if *filesFrom != "" {
-			return fatal(fmt.Errorf("--dedupe 与 --files-from 互斥"))
+			return fatal(ekiterrors.New("--dedupe 与 --files-from 互斥"))
 		}
 		if err := dedupeFlow(*kbDir, *keep, *apply, *milvusAddr, *collection); err != nil {
 			return fatal(err)
@@ -168,7 +170,7 @@ func dedupeFlow(kbDir string, keepN int, apply bool, milvusAddr, collection stri
 	casesDir := filepath.Join(kbDir, "cases")
 	entries, err := os.ReadDir(casesDir)
 	if err != nil {
-		return fmt.Errorf("读 %s: %w", casesDir, err)
+		return ekiterrors.Wrapf(err, "读 %s", casesDir)
 	}
 	type entry struct {
 		name string
@@ -285,7 +287,7 @@ func classify(kbDir string, e2eCases map[string]bool) (map[string]string, stats,
 	casesDir := filepath.Join(kbDir, "cases")
 	entries, err := os.ReadDir(casesDir)
 	if err != nil {
-		return nil, st, fmt.Errorf("读 %s: %w", casesDir, err)
+		return nil, st, ekiterrors.Wrapf(err, "读 %s", casesDir)
 	}
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
@@ -331,7 +333,7 @@ func milvusPurge(addr, collection string, files []string) error {
 	defer cancel()
 	cli, err := milvusClient.NewClient(ctx, milvusClient.Config{Address: addr})
 	if err != nil {
-		return fmt.Errorf("连接 Milvus: %w", err)
+		return ekiterrors.Wrap(err, "连接 Milvus")
 	}
 	defer func() { _ = cli.Close() }()
 	const chunk = 500

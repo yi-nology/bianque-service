@@ -24,6 +24,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 )
 
 // parseTargetFlags 治理面命令（uninstall/enable/disable）的通用目标+凭据 flag 面：
@@ -54,7 +56,7 @@ func cmdUninstall(args []string) error {
 	}
 	names = append(names, trailing...) // 尾随位置参形态：uninstall --api <实例> demo
 	if len(names) == 0 {
-		return fmt.Errorf("插件名必填（可多个；迷你包按 <包>.<专家> 名，如 uninstall k8s-ops docker-ops）")
+		return ekiterrors.New("插件名必填（可多个；迷你包按 <包>.<专家> 名，如 uninstall k8s-ops docker-ops）")
 	}
 	failed, lastErr := 0, error(nil)
 	for _, n := range names {
@@ -77,7 +79,7 @@ func cmdUninstall(args []string) error {
 		return lastErr
 	}
 	if failed > 0 {
-		return fmt.Errorf("%d 个包卸载失败（其余已完成，详情见各行）", failed)
+		return ekiterrors.Newf("%d 个包卸载失败（其余已完成，详情见各行）", failed)
 	}
 	return nil
 }
@@ -97,11 +99,11 @@ func cmdToggle(args []string, enabled bool) error {
 		return err
 	}
 	if tgt.Dest != "" {
-		return fmt.Errorf("%s 仅 --api 模式适用（启停态记在 bq_plugin 登记面，落盘目录无登记概念）", verb)
+		return ekiterrors.Newf("%s 仅 --api 模式适用（启停态记在 bq_plugin 登记面，落盘目录无登记概念）", verb)
 	}
 	names = append(names, trailing...)
 	if len(names) == 0 {
-		return fmt.Errorf("插件名必填（可多个；含迷你包名）")
+		return ekiterrors.New("插件名必填（可多个；含迷你包名）")
 	}
 	failed, lastErr := 0, error(nil)
 	for _, n := range names {
@@ -117,7 +119,7 @@ func cmdToggle(args []string, enabled bool) error {
 		return lastErr
 	}
 	if failed > 0 {
-		return fmt.Errorf("%d 个包%s失败（其余已完成，详情见各行）", failed, verb)
+		return ekiterrors.Newf("%d 个包%s失败（其余已完成，详情见各行）", failed, verb)
 	}
 	return nil
 }
@@ -130,10 +132,10 @@ func apiUninstall(base, token, user, pass, name string) error {
 		return err
 	}
 	if !exists {
-		return fmt.Errorf("插件 %s 未安装（登记面无此名；若是落盘残留目录清理：uninstall %s --dest <experts 目录>）", name, name)
+		return ekiterrors.Newf("插件 %s 未安装（登记面无此名；若是落盘残留目录清理：uninstall %s --dest <experts 目录>）", name, name)
 	}
 	if source == "core" {
-		return fmt.Errorf("插件 %s 是内置 core 包，不可卸载（治理铁律；社区接管版 source=market 可卸，卸载并重启自动还原内置版）", name)
+		return ekiterrors.Newf("插件 %s 是内置 core 包，不可卸载（治理铁律；社区接管版 source=market 可卸，卸载并重启自动还原内置版）", name)
 	}
 	return apiNameOp(base, token, user, pass, "uninstall", name, map[string]any{"name": name, "operator": "bq-markettool"})
 }
@@ -145,10 +147,10 @@ func apiToggle(base, token, user, pass, name string, enabled bool) error {
 		return err
 	}
 	if !exists {
-		return fmt.Errorf("插件 %s 未安装（启停只对登记面在位包有意义）", name)
+		return ekiterrors.Newf("插件 %s 未安装（启停只对登记面在位包有意义）", name)
 	}
 	if !enabled && source == "core" {
-		return fmt.Errorf("插件 %s 是内置 core 包，不可禁用（治理铁律）；要停用社区接管版请卸 market 版以还原内置", name)
+		return ekiterrors.Newf("插件 %s 是内置 core 包，不可禁用（治理铁律）；要停用社区接管版请卸 market 版以还原内置", name)
 	}
 	return apiNameOp(base, token, user, pass, "enable", name, map[string]any{"name": name, "enabled": enabled})
 }
@@ -189,7 +191,7 @@ func destUninstall(dest, name string) error {
 	target := filepath.Join(dest, name)
 	fi, err := os.Stat(target)
 	if err != nil || !fi.IsDir() {
-		return fmt.Errorf("包目录不存在：%s（--dest 应指向 experts 目录；经 API 装的包请 uninstall %s --api <实例>）", target, name)
+		return ekiterrors.Newf("包目录不存在：%s（--dest 应指向 experts 目录；经 API 装的包请 uninstall %s --api <实例>）", target, name)
 	}
 	trash := filepath.Join(dest, "_trash")
 	if err := os.MkdirAll(trash, 0o755); err != nil {
@@ -197,7 +199,7 @@ func destUninstall(dest, name string) error {
 	}
 	stashed := filepath.Join(trash, fmt.Sprintf("%s-%s", name, time.Now().Format("20060102-150405")))
 	if err := os.Rename(target, stashed); err != nil {
-		return fmt.Errorf("移入 %s 失败: %w", stashed, err)
+		return ekiterrors.Wrapf(err, "移入 %s 失败", stashed)
 	}
 	fmt.Printf("目录已移入（可找回）：%s\n", stashed)
 	return nil

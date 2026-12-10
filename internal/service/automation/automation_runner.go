@@ -21,6 +21,8 @@ import (
 	"strings"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/oagentkit/textx/textutil"
 	"github.com/oekit/pkg/stringx"
 	"github.com/oekit/timertask"
@@ -84,7 +86,7 @@ func nextFireUnified(a *model.Automation, from time.Time) (time.Time, error) {
 	if a.ScheduleRule != "" {
 		rule, err := ParseScheduleRule(a.ScheduleRule)
 		if err != nil {
-			return time.Time{}, fmt.Errorf("schedule_rule 解析失败: %w", err)
+			return time.Time{}, ekiterrors.Wrap(err, "schedule_rule 解析失败")
 		}
 		return rule.NextAfter(from)
 	}
@@ -118,7 +120,7 @@ func (s *AutomationSvc) scheduleNext(ctx context.Context, a *model.Automation, f
 	}
 	if a.TriggerType != "cron" && !hasFired {
 		if a.RunAt == nil {
-			return fmt.Errorf("run_at 规则缺时刻: %s", a.ID)
+			return ekiterrors.Newf("run_at 规则缺时刻: %s", a.ID)
 		}
 		if err := repo.SetAutomationNext(ctx, s.db, a.ID, *a.RunAt); err != nil {
 			return err

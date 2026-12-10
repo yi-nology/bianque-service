@@ -16,8 +16,9 @@ package repo
 import (
 	"context"
 	"database/sql/driver"
-	"fmt"
 	"time"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"gorm.io/gorm"
 )
@@ -58,7 +59,7 @@ func (f *FlexTime) Scan(src any) error {
 		f.T = t
 		return nil
 	default:
-		return fmt.Errorf("flexTime: 未知的时间类型 %T", src)
+		return ekiterrors.Newf("flexTime: 未知的时间类型 %T", src)
 	}
 }
 

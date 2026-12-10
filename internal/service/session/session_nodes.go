@@ -13,7 +13,6 @@ package session
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	ekiterrors "github.com/oekit/pkg/errors"
@@ -66,7 +65,7 @@ func (s *SessionSvc) SessionNodeEvents(ctx context.Context, sessionID, nodeID st
 	}
 	evs, qerr := s.repos().Events.Between(ctx, sessionID, row.EventIDStart, row.EventIDEnd, after, limit)
 	if qerr != nil {
-		return nil, fmt.Errorf("读取节点事件失败: %w", qerr)
+		return nil, ekiterrors.Wrap(qerr, "读取节点事件失败")
 	}
 	return evs, nil
 }

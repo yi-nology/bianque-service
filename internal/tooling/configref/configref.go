@@ -19,6 +19,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 )
 
 // entry 参考文档里的一行（一个叶子配置键）。
@@ -277,7 +279,7 @@ func Render(confDir string) (string, error) {
 	}
 	root, ok := types["Config"]
 	if !ok {
-		return "", fmt.Errorf("conf 包里找不到 Config 结构体")
+		return "", ekiterrors.New("conf 包里找不到 Config 结构体")
 	}
 	entries := expand(root, "", types, map[string]bool{})
 	sort.Slice(entries, func(i, j int) bool { return entries[i].path < entries[j].path })

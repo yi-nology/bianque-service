@@ -23,6 +23,8 @@ import (
 	"sort"
 	"strings"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 )
@@ -62,7 +64,7 @@ func (s *PluginSvc) ToolSurface(ctx context.Context, name string) (*ToolSurface,
 	_ = ctx
 	snap := s.store.Load()
 	if snap == nil || snap.Reg == nil {
-		return nil, fmt.Errorf("包快照未就绪（无法汇总工具授权面）")
+		return nil, ekiterrors.New("包快照未就绪（无法汇总工具授权面）")
 	}
 	var experts []string
 	for _, m := range snap.Metas {

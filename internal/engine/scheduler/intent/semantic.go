@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/oagentkit/rag"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
@@ -198,11 +200,11 @@ func (r *IntentRouter) SetSemanticFace(embedder rag.Embedder, minScore float64, 
 	vecs, err := embedder.Embed(ctx, texts)
 	if err != nil {
 		r.semFace.Store(nil)
-		return fmt.Errorf("语义路由面向量化失败（层关闭）: %w", err)
+		return ekiterrors.Wrap(err, "语义路由面向量化失败（层关闭）")
 	}
 	if len(vecs) != len(entries) {
 		r.semFace.Store(nil)
-		return fmt.Errorf("语义路由面向量化条数不符（%d != %d，层关闭）", len(vecs), len(entries))
+		return ekiterrors.Newf("语义路由面向量化条数不符（%d != %d，层关闭）", len(vecs), len(entries))
 	}
 	for i := range entries {
 		entries[i].vec = vecs[i]

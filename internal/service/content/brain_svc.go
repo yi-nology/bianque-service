@@ -435,7 +435,7 @@ func (s *BrainSvc) Narrative(ctx context.Context, sessionID string) (string, err
 		{Role: einoschema.User, Content: userText},
 	})
 	if err != nil {
-		return "", fmt.Errorf("AI 叙述生成失败（LLM 调用）: %w", err)
+		return "", ekiterrors.Wrap(err, "AI 叙述生成失败（LLM 调用）")
 	}
 	out := strings.TrimSpace(resp.Content)
 	if out == "" {

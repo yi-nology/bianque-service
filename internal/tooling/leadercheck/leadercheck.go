@@ -57,6 +57,8 @@ import (
 	"slices"
 	"strings"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/repolayout"
 )
 
@@ -104,7 +106,7 @@ func ParseFile(path string) ([]Registration, error) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, path, src, parser.ParseComments)
 	if err != nil {
-		return nil, fmt.Errorf("解析 %s 失败: %w", path, err)
+		return nil, ekiterrors.Wrapf(err, "解析 %s 失败", path)
 	}
 	// 注释组：按源码顺序（f.Comments 即有序），每组记结束位置与文本。
 	type group struct {

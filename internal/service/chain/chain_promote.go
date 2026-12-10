@@ -10,10 +10,11 @@ package chain
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"regexp"
 	"sort"
 	"strings"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"gopkg.in/yaml.v3"
 	"gorm.io/gorm"
@@ -48,7 +49,7 @@ type ChainPromoteDraft struct {
 func (s *ChainSvc) PromoteDraft(ctx context.Context, sessionID string) (ChainPromoteDraft, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
-		return ChainPromoteDraft{}, fmt.Errorf("缺少 session_id")
+		return ChainPromoteDraft{}, ekiterrors.New("缺少 session_id")
 	}
 	sess, err := repo.GetSession(ctx, s.db, sessionID)
 	if err != nil {

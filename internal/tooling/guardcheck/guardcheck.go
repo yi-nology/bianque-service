@@ -75,6 +75,8 @@ import (
 	"sort"
 	"strings"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"gopkg.in/yaml.v3"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
@@ -140,7 +142,7 @@ func Check(root string) (Report, error) {
 
 	files, err := parseTree(root, ".")
 	if err != nil {
-		return rep, fmt.Errorf("解析仓内 Go 源: %w", err)
+		return rep, ekiterrors.Wrap(err, "解析仓内 Go 源")
 	}
 
 	rep.Files = len(files)
@@ -799,7 +801,7 @@ func registeredCommands(root string) (map[string]bool, error) {
 	}
 	f, err := parser.ParseFile(token.NewFileSet(), entry, nil, 0)
 	if err != nil {
-		return nil, fmt.Errorf("解析 CLI 入口 %s: %w", entry, err)
+		return nil, ekiterrors.Wrapf(err, "解析 CLI 入口 %s", entry)
 	}
 	out := map[string]bool{}
 	ast.Inspect(f, func(n ast.Node) bool {
@@ -835,7 +837,7 @@ func registeredToolCommands(root string) (map[string]bool, error) {
 	p := filepath.Join(root, "internal/tooling/tooling.go")
 	f, err := parser.ParseFile(token.NewFileSet(), p, nil, 0)
 	if err != nil {
-		return nil, fmt.Errorf("解析 tooling.go: %w", err)
+		return nil, ekiterrors.Wrap(err, "解析 tooling.go")
 	}
 	out := map[string]bool{}
 	ast.Inspect(f, func(n ast.Node) bool {
@@ -1033,7 +1035,7 @@ func findRepoRoot(start string) (string, error) {
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return "", fmt.Errorf("从 %s 向上找不到 go.mod（请用 --root 指定仓根）", start)
+			return "", ekiterrors.Newf("从 %s 向上找不到 go.mod（请用 --root 指定仓根）", start)
 		}
 		dir = parent
 	}

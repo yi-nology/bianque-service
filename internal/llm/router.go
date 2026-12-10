@@ -9,12 +9,13 @@ package llm
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	einomodel "github.com/cloudwego/eino/components/model"
 
@@ -162,7 +163,7 @@ func BuildRoleModelRouter(ctx context.Context, base conf.LLMConfig, fast, deep, 
 		}
 		fb, err := build(spec, spec.FallbackModel)
 		if err != nil {
-			return nil, fmt.Errorf("装配备份模型链: %w", err)
+			return nil, ekiterrors.Wrap(err, "装配备份模型链")
 		}
 		fm := agentkitllm.NewFailoverModel(
 			agentkitllm.ChainLink{Model: primary, Name: primaryName},
@@ -178,7 +179,7 @@ func BuildRoleModelRouter(ctx context.Context, base conf.LLMConfig, fast, deep, 
 
 	defRaw, err := build(fast, fast.Model)
 	if err != nil {
-		return nil, fmt.Errorf("装配缺省模型链: %w", err)
+		return nil, ekiterrors.Wrap(err, "装配缺省模型链")
 	}
 	def, err := wrapFailover(fast, defRaw, fast.Model)
 	if err != nil {
@@ -191,7 +192,7 @@ func BuildRoleModelRouter(ctx context.Context, base conf.LLMConfig, fast, deep, 
 	if deep.usable() {
 		smRaw, err := build(deep, deep.Model)
 		if err != nil {
-			return nil, fmt.Errorf("装配强模型链: %w", err)
+			return nil, ekiterrors.Wrap(err, "装配强模型链")
 		}
 		sm, err := wrapFailover(deep, smRaw, deep.Model)
 		if err != nil {
@@ -218,7 +219,7 @@ func BuildRoleModelRouter(ctx context.Context, base conf.LLMConfig, fast, deep, 
 	if judge.usable() {
 		jmRaw, err := build(judge, judge.Model)
 		if err != nil {
-			return nil, fmt.Errorf("装配裁决模型链: %w", err)
+			return nil, ekiterrors.Wrap(err, "装配裁决模型链")
 		}
 		jm, err := wrapFailover(judge, jmRaw, judge.Model)
 		if err != nil {
@@ -244,11 +245,11 @@ func BuildRoleModelRouter(ctx context.Context, base conf.LLMConfig, fast, deep, 
 			}
 			pRaw, err := build(np.Spec, np.Spec.Model)
 			if err != nil {
-				return nil, fmt.Errorf("装配档案链 %s: %w", np.Name, err)
+				return nil, ekiterrors.Wrapf(err, "装配档案链 %s", np.Name)
 			}
 			p, err := wrapFailover(np.Spec, pRaw, np.Spec.Model)
 			if err != nil {
-				return nil, fmt.Errorf("装配档案链 %s 备档: %w", np.Name, err)
+				return nil, ekiterrors.Wrapf(err, "装配档案链 %s 备档", np.Name)
 			}
 			st.profiles[np.Name] = NewRetryModel(p, np.Spec.Model)
 			st.profileNames[np.Name] = np.Spec.Model
@@ -290,7 +291,7 @@ func NewStaticRouter(m einomodel.BaseChatModel) *ModelRouter {
 // 并发闸门独立实例（自带端点与平台端点额度互不侵占——用户慢网关不该卡住平台快链）。
 func BuildSpecChain(ctx context.Context, base conf.LLMConfig, spec RoleSpec) (einomodel.BaseChatModel, string, error) {
 	if !spec.usable() {
-		return nil, "", fmt.Errorf("档案档位不可用（缺模型名或密钥）")
+		return nil, "", ekiterrors.New("档案档位不可用（缺模型名或密钥）")
 	}
 	gate := NewKeyedGate(base.CallConcurrency)
 	rpm := newRPMStore(base.RPMLimit, base.RPMBurst) // nil=不限直通（批739c）
@@ -307,7 +308,7 @@ func BuildSpecChain(ctx context.Context, base conf.LLMConfig, spec RoleSpec) (ei
 	}
 	primary, err := build(spec.Model)
 	if err != nil {
-		return nil, "", fmt.Errorf("装配自带端点主链: %w", err)
+		return nil, "", ekiterrors.Wrap(err, "装配自带端点主链")
 	}
 	if spec.FallbackModel != "" && spec.FallbackModel != spec.Model {
 		if base.Breaker.Enable == nil || *base.Breaker.Enable {
@@ -321,7 +322,7 @@ func BuildSpecChain(ctx context.Context, base conf.LLMConfig, spec RoleSpec) (ei
 		}
 		fb, err := build(spec.FallbackModel)
 		if err != nil {
-			return nil, "", fmt.Errorf("装配自带端点备链: %w", err)
+			return nil, "", ekiterrors.Wrap(err, "装配自带端点备链")
 		}
 		fm := agentkitllm.NewFailoverModel(
 			agentkitllm.ChainLink{Model: primary, Name: spec.Model},

@@ -16,6 +16,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 )
 
 // installMaxUpload 上传 zip 字节上限（50MB）。
@@ -47,7 +49,7 @@ func (s *PluginSvc) UpgradeUpload(ctx context.Context, name string, r io.Reader,
 // size<0（未知长度）跳过预检，只靠落盘核数。
 func (s *PluginSvc) stageUpload(r io.Reader, size int64) (string, func(), error) {
 	if size > installMaxUpload {
-		return "", nil, fmt.Errorf("上传 zip 超上限（%dMB）", installMaxUpload>>20)
+		return "", nil, ekiterrors.Newf("上传 zip 超上限（%dMB）", installMaxUpload>>20)
 	}
 	stagingRoot := filepath.Join(s.expertsDir, "_staging")
 	if err := os.MkdirAll(stagingRoot, 0o755); err != nil {
@@ -62,7 +64,7 @@ func (s *PluginSvc) stageUpload(r io.Reader, size int64) (string, func(), error)
 	closeErr := f.Close()
 	if err != nil {
 		os.Remove(tmp)
-		return "", nil, fmt.Errorf("接收上传: %w", err)
+		return "", nil, ekiterrors.Wrap(err, "接收上传")
 	}
 	if closeErr != nil {
 		os.Remove(tmp)
@@ -70,11 +72,11 @@ func (s *PluginSvc) stageUpload(r io.Reader, size int64) (string, func(), error)
 	}
 	if written > installMaxUpload {
 		os.Remove(tmp)
-		return "", nil, fmt.Errorf("上传 zip 超上限（%dMB）", installMaxUpload>>20)
+		return "", nil, ekiterrors.Newf("上传 zip 超上限（%dMB）", installMaxUpload>>20)
 	}
 	if written == 0 {
 		os.Remove(tmp)
-		return "", nil, fmt.Errorf("上传内容为空")
+		return "", nil, ekiterrors.New("上传内容为空")
 	}
 	return tmp, func() { os.Remove(tmp) }, nil
 }

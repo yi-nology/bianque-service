@@ -1,11 +1,12 @@
 package promptsurface
 
 import (
-	"fmt"
 	"io/fs"
 	"path"
 	"sort"
 	"strings"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 )
@@ -53,7 +54,7 @@ func (s *Surface) Agents() []Entry {
 func Measure(fsys fs.FS) (*Surface, error) {
 	out, err := agents.LoadExperts(fsys, agents.DefaultMaxDepth)
 	if err != nil {
-		return nil, fmt.Errorf("加载领域包: %w", err)
+		return nil, ekiterrors.Wrap(err, "加载领域包")
 	}
 	reg := out.Reg
 	s := &Surface{}
@@ -64,7 +65,7 @@ func Measure(fsys fs.FS) (*Surface, error) {
 		}
 		text, err := reg.Prompt(slug)
 		if err != nil {
-			return nil, fmt.Errorf("装配 %s 的 prompt: %w", slug, err)
+			return nil, ekiterrors.Wrapf(err, "装配 %s 的 prompt", slug)
 		}
 		s.Entries = append(s.Entries, Entry{
 			Key:        slug,

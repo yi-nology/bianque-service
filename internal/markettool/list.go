@@ -16,6 +16,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 )
 
 // listRow 单包速览行（表格与 --json 共用同一形态）。
@@ -48,7 +50,7 @@ func cmdList(args []string) error {
 	jsonOut := fs.Bool("json", false, "机器可读输出（schema 版本化 JSON）")
 	fs.Parse(args)
 	if extra := fs.Args(); len(extra) > 0 {
-		return fmt.Errorf("list 不吃位置参（多余参数：%s）", strings.Join(extra, " "))
+		return ekiterrors.Newf("list 不吃位置参（多余参数：%s）", strings.Join(extra, " "))
 	}
 	tgt, err := resolveTarget(*api, *dest, "一览目标")
 	if err != nil {

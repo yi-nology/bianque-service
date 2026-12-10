@@ -8,9 +8,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
 	"time"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"gorm.io/gorm"
 
@@ -180,7 +182,7 @@ func (q *InputQueue) FinalizeBudgetExhausted(ctx context.Context, db *gorm.DB, s
 			map[string]any{"status": got.Status, "raced": true})
 		return got.Status, nil
 	}
-	return "", fmt.Errorf("预算收敛窗口内会话状态已被他路收敛且回读失败: %s", sess.SessionID)
+	return "", ekiterrors.Newf("预算收敛窗口内会话状态已被他路收敛且回读失败: %s", sess.SessionID)
 }
 
 // InterruptedStepsNote 被中断环节清单（P1-3）：steered/cancelled/timed_out 收尾报告与

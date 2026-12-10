@@ -24,12 +24,12 @@ package compact
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"strings"
+
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/adjudicate"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/pressure"
 	"github.com/oekit/gormx/tenant"
-	"strings"
 
 	"gorm.io/gorm"
 
@@ -212,7 +212,7 @@ func (cx *Compactor) compactSummaryStep(ctx context.Context, sess *model.Session
 	// LLM 失败在 RunAgentStep 内降级为占位报告（err==nil 返回）——占位文本不采信当摘要
 	//（deny-by-default：失败的产出不可信），按失败计入熔断。
 	if adjudicate.IsPlaceholder(*rep) || strings.TrimSpace(rep.Summary) == "" {
-		return "", fmt.Errorf("压缩环节降级（%s），摘要不采信", adjudicate.DegradedMark)
+		return "", ekiterrors.Newf("压缩环节降级（%s），摘要不采信", adjudicate.DegradedMark)
 	}
 	return strings.TrimSpace(rep.Summary), nil
 }
@@ -246,7 +246,7 @@ func (cx *Compactor) CompactNow(ctx context.Context, db *gorm.DB, sessionID stri
 	}
 	folded, ferr := cx.compactSummaryStep(ctx, sess, row.Summary, pend, nil) // 手动路径无轮次语境：不带工具发现槽
 	if ferr != nil {
-		return false, "", 0, fmt.Errorf("压缩失败: %w", ferr)
+		return false, "", 0, ekiterrors.Wrap(ferr, "压缩失败")
 	}
 	summary := textutil.TruncEllipsis(folded, contract.CapCompactSummary)
 	pend = pend[len(pend)-1:] // preserved tail：与自动折叠同口径

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"git.enjoye.top/enjoydream/bianque/internal/engine/events"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/tools/result"
@@ -21,7 +23,7 @@ import (
 func stepExecutable(step string) error {
 	t := strings.TrimSpace(step)
 	if strings.HasPrefix(t, "{") || strings.HasPrefix(t, "【") {
-		return fmt.Errorf("非命令形态步骤（须为单条 shell 命令字符串；说明性内容应放 needs_followup）")
+		return ekiterrors.New("非命令形态步骤（须为单条 shell 命令字符串；说明性内容应放 needs_followup）")
 	}
 	return nil
 }
@@ -113,7 +115,7 @@ type RealRunDeps struct {
 // 会"exit=0 假成功"（什么都没执行但 post-verify 照过）。
 func RealRun(ctx context.Context, plan *protocol.Report, d RealRunDeps) (*protocol.Report, error) {
 	if plan == nil || plan.Recommendation == nil || len(plan.Recommendation.Steps) == 0 {
-		return nil, fmt.Errorf("real-run: 方案为空或无执行步骤")
+		return nil, ekiterrors.New("real-run: 方案为空或无执行步骤")
 	}
 	steps := plan.Recommendation.Steps.Std()
 	var evidence []protocol.Evidence
@@ -145,7 +147,7 @@ func RealRun(ctx context.Context, plan *protocol.Report, d RealRunDeps) (*protoc
 					"seq": i + 1, "cmd": step, "host": d.Host, "error": err.Error(),
 				})
 			}
-			return nil, fmt.Errorf("第 %d 步拒绝执行: %w", i+1, err)
+			return nil, ekiterrors.Wrapf(err, "第 %d 步拒绝执行", i+1)
 		}
 		args, _ := json.Marshal(map[string]string{"host": d.Host, "command": step})
 		raw, err := d.ShellTool.InvokableRun(ctx, string(args))
@@ -155,7 +157,7 @@ func RealRun(ctx context.Context, plan *protocol.Report, d RealRunDeps) (*protoc
 					"seq": i + 1, "cmd": step, "host": d.Host, "error": err.Error(),
 				})
 			}
-			return nil, fmt.Errorf("第 %d 步执行失败: %w", i+1, err)
+			return nil, ekiterrors.Wrapf(err, "第 %d 步执行失败", i+1)
 		}
 		d.checkSchema(i, step, raw)
 		res, ok := parseShellResult(raw)
@@ -168,7 +170,7 @@ func RealRun(ctx context.Context, plan *protocol.Report, d RealRunDeps) (*protoc
 					"output": firstLineN(raw, 300),
 				})
 			}
-			return nil, fmt.Errorf("第 %d 步执行失败: 执行器返回无法解析为结构化结果", i+1)
+			return nil, ekiterrors.Newf("第 %d 步执行失败: 执行器返回无法解析为结构化结果", i+1)
 		}
 		if res.failed() {
 			if d.Publish != nil {
@@ -178,7 +180,7 @@ func RealRun(ctx context.Context, plan *protocol.Report, d RealRunDeps) (*protoc
 					"output": firstLineN(res.outputText(), 300),
 				})
 			}
-			return nil, fmt.Errorf("第 %d 步执行失败: %s", i+1, res.errText())
+			return nil, ekiterrors.Newf("第 %d 步执行失败: %s", i+1, res.errText())
 		}
 		if d.Publish != nil {
 			d.Publish(events.KindExecutionResult, "info", map[string]any{

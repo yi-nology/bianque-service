@@ -5,11 +5,12 @@ package tools
 import (
 	"context"
 	_ "embed"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/components/tool/utils"
@@ -36,7 +37,7 @@ func NewScriptValidate() (tool.InvokableTool, error) {
 
 func run(ctx context.Context, script string) (string, error) {
 	if script == "" {
-		return "", fmt.Errorf("script 为空")
+		return "", ekiterrors.New("script 为空")
 	}
 	dir, err := os.MkdirTemp("", "bq-validate-")
 	if err != nil {
@@ -68,7 +69,7 @@ func run(ctx context.Context, script string) (string, error) {
 	cmd.Env = procx.ChildEnv([]string{"BQ_VALIDATE_ANY_PATH=1"})
 	out, err := cmd.CombinedOutput()
 	if err != nil && len(out) == 0 {
-		return "", fmt.Errorf("validate.py 执行失败: %w", err)
+		return "", ekiterrors.Wrap(err, "validate.py 执行失败")
 	}
 	// 非零退出码 = 校验失败——输出仍是 JSON 协议，透传给模型自纠。
 	return string(out), nil

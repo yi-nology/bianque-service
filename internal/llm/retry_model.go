@@ -33,6 +33,8 @@ import (
 	"regexp"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 	"github.com/oekit/concurrency/retry"
@@ -66,7 +68,7 @@ func NewRetryModel(inner einomodel.BaseChatModel, name string) *RetryModel {
 func (m *RetryModel) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
 	iw, ok := m.inner.(einomodel.ToolCallingChatModel)
 	if !ok {
-		return nil, fmt.Errorf("llm: retry 内层模型 %s 不支持工具绑定（ToolCallingChatModel）", m.name)
+		return nil, ekiterrors.Newf("llm: retry 内层模型 %s 不支持工具绑定（ToolCallingChatModel）", m.name)
 	}
 	w, err := iw.WithTools(tools)
 	if err != nil {

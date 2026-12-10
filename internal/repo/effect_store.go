@@ -38,6 +38,8 @@ import (
 	"fmt"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -87,7 +89,7 @@ func (s *EffectStore) now(ctx context.Context, tx *gorm.DB) (time.Time, error) {
 	}
 	var ms int64
 	if err := tx.WithContext(ctx).Raw("SELECT " + expr).Scan(&ms).Error; err != nil {
-		return time.Time{}, fmt.Errorf("repo: 读存储时钟失败: %w", err)
+		return time.Time{}, ekiterrors.Wrap(err, "repo: 读存储时钟失败")
 	}
 	return time.UnixMilli(ms).UTC(), nil
 }
@@ -115,7 +117,7 @@ func (s *EffectStore) ensureEffectAction(ctx context.Context, tx *gorm.DB, act s
 		IDPayload:     append([]byte(nil), act.Payload...),
 	}
 	if err := tx.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error; err != nil {
-		return fmt.Errorf("repo: 登记动作行失败: %w", err)
+		return ekiterrors.Wrap(err, "repo: 登记动作行失败")
 	}
 	return nil
 }
@@ -124,7 +126,7 @@ func (s *EffectStore) ensureEffectAction(ctx context.Context, tx *gorm.DB, act s
 func (s *EffectStore) ensureEffectResource(ctx context.Context, tx *gorm.DB, tenant, resource string) error {
 	row := model.EffectResource{Tenant: tenant, Resource: resource}
 	if err := tx.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error; err != nil {
-		return fmt.Errorf("repo: 登记资源行失败: %w", err)
+		return ekiterrors.Wrap(err, "repo: 登记资源行失败")
 	}
 	return nil
 }
@@ -144,7 +146,7 @@ func (s *EffectStore) ensureEffectIdentity(ctx context.Context, tx *gorm.DB, a *
 				"id_payload_hash": hash,
 				"id_payload":      act.Payload,
 			}).Error; err != nil {
-			return fmt.Errorf("repo: 登记动作身份失败: %w", err)
+			return ekiterrors.Wrap(err, "repo: 登记动作身份失败")
 		}
 		a.IDResource, a.IDSafety, a.IDPayloadHash = &resource, &safety, &hash
 		a.IDPayload = append([]byte(nil), act.Payload...)
@@ -169,11 +171,11 @@ func (s *EffectStore) lockEffectAction(ctx context.Context, tx *gorm.DB, act sid
 	var a model.EffectAction
 	res := q.Where("tenant = ? AND key = ?", act.Tenant, string(act.Key)).Limit(1).Find(&a)
 	if res.Error != nil {
-		return nil, fmt.Errorf("repo: 读动作行失败: %w", res.Error)
+		return nil, ekiterrors.Wrap(res.Error, "repo: 读动作行失败")
 	}
 	if res.RowsAffected == 0 {
 		// ensure 之后必存在：走到这里说明存储被外部改动（或事务语义被换掉）。
-		return nil, fmt.Errorf("repo: 动作行缺失（ensure 后不可达）: key=%s", string(act.Key))
+		return nil, ekiterrors.Newf("repo: 动作行缺失（ensure 后不可达）: key=%s", string(act.Key))
 	}
 	if n := effectIntentFilled(&a); n != 0 && n != 4 {
 		return nil, fmt.Errorf("%w: 执行意图四列未同存同缺（半写行，filled=%d）",
@@ -194,10 +196,10 @@ func (s *EffectStore) lockEffectResource(ctx context.Context, tx *gorm.DB, tenan
 	var r model.EffectResource
 	res := q.Where("tenant = ? AND resource = ?", tenant, resource).Limit(1).Find(&r)
 	if res.Error != nil {
-		return nil, fmt.Errorf("repo: 读资源行失败: %w", res.Error)
+		return nil, ekiterrors.Wrap(res.Error, "repo: 读资源行失败")
 	}
 	if res.RowsAffected == 0 {
-		return nil, fmt.Errorf("repo: 资源行缺失（ensure 后不可达）: resource=%s", resource)
+		return nil, ekiterrors.Newf("repo: 资源行缺失（ensure 后不可达）: resource=%s", resource)
 	}
 	return &r, nil
 }
@@ -228,7 +230,7 @@ func (s *EffectStore) writeEffectAction(ctx context.Context, tx *gorm.DB, a *mod
 			"recon_holder":    a.ReconHolder,
 			"recon_expires":   a.ReconExpires,
 		}).Error; err != nil {
-		return fmt.Errorf("repo: 写动作行失败: %w", err)
+		return ekiterrors.Wrap(err, "repo: 写动作行失败")
 	}
 	return nil
 }
@@ -242,7 +244,7 @@ func (s *EffectStore) writeEffectResource(ctx context.Context, tx *gorm.DB, r *m
 			"holder": r.Holder,
 			"until":  r.Until,
 		}).Error; err != nil {
-		return fmt.Errorf("repo: 写资源行失败: %w", err)
+		return ekiterrors.Wrap(err, "repo: 写资源行失败")
 	}
 	return nil
 }
@@ -822,7 +824,7 @@ func (s *EffectStore) ListUncertainEffects(ctx context.Context, olderThan time.T
 		Order("uncertain_at ASC").
 		Limit(limit).
 		Find(&rows).Error; err != nil {
-		return nil, fmt.Errorf("repo: 枚举未知态动作失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "repo: 枚举未知态动作失败")
 	}
 	out := make([]UncertainEffect, 0, len(rows))
 	for i := range rows {

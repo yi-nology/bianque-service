@@ -22,6 +22,8 @@ import (
 	"strings"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/glebarez/sqlite"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -44,7 +46,7 @@ func (l *idList) String() string {
 func (l *idList) Set(s string) error {
 	n, err := strconv.ParseUint(strings.TrimSpace(s), 10, 64)
 	if err != nil || n == 0 {
-		return fmt.Errorf("id 必须是正整数: %q", s)
+		return ekiterrors.Newf("id 必须是正整数: %q", s)
 	}
 	*l = append(*l, n)
 	return nil
@@ -94,7 +96,7 @@ func Main(args []string) int {
 
 	db, err := openDB(*dbPath, *dsn)
 	if err != nil {
-		return fatal(fmt.Errorf("打开数据库失败: %w", err))
+		return fatal(ekiterrors.Wrap(err, "打开数据库失败"))
 	}
 	ctx := context.Background()
 	if sub == "list" {
@@ -113,7 +115,7 @@ func openDB(path, dsn string) (*gorm.DB, error) {
 func runList(ctx context.Context, db *gorm.DB, limit int) int {
 	rows, err := repo.ListDeadLetterEffects(ctx, db, nil, limit)
 	if err != nil {
-		return fatal(fmt.Errorf("读取死信行失败: %w", err))
+		return fatal(ekiterrors.Wrap(err, "读取死信行失败"))
 	}
 	if len(rows) == 0 {
 		fmt.Println("没有死信行：bq_effect 里没有 not_before 到达死信哨兵的行。")
@@ -137,7 +139,7 @@ func runRequeue(ctx context.Context, db *gorm.DB, ids idList, all, apply bool) i
 	// 「打印的」与「真重放的」不是同一批。
 	cands, err := repo.ListDeadLetterEffects(ctx, db, sel, 0)
 	if err != nil {
-		return fatal(fmt.Errorf("读取死信行失败: %w", err))
+		return fatal(ekiterrors.Wrap(err, "读取死信行失败"))
 	}
 	if len(cands) == 0 {
 		if all {
@@ -161,7 +163,7 @@ func runRequeue(ctx context.Context, db *gorm.DB, ids idList, all, apply bool) i
 	now := time.Now()
 	n, err := repo.RequeueDeadLetters(ctx, db, sel, now)
 	if err != nil {
-		return fatal(fmt.Errorf("重放失败: %w", err))
+		return fatal(ekiterrors.Wrap(err, "重放失败"))
 	}
 	fmt.Printf("已重放 %d 条死信行：attempts 清零、not_before=%s。队列下一轮 poll 会重试。\n",
 		n, now.Format("2006-01-02 15:04:05"))

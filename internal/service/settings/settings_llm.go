@@ -114,13 +114,13 @@ func (s *SettingsSvc) loadStoredLLM(ctx context.Context) (storedLLMProfiles, boo
 	var st storedLLMProfiles
 	raw, err := repo.GetSetting(ctx, s.db, settingKeyProfiles)
 	if err != nil {
-		return st, false, fmt.Errorf("读模型档案失败: %w", err)
+		return st, false, ekiterrors.Wrap(err, "读模型档案失败")
 	}
 	if raw == "" {
 		return st, false, nil
 	}
 	if err := json.Unmarshal([]byte(raw), &st); err != nil {
-		return st, false, fmt.Errorf("模型档案存档损坏: %w", err)
+		return st, false, ekiterrors.Wrap(err, "模型档案存档损坏")
 	}
 	return st, true, nil
 }
@@ -132,12 +132,12 @@ func (s *SettingsSvc) profileKey(ctx context.Context, p ModelProfile) (string, e
 	}
 	sealed, err := repo.GetSetting(ctx, s.db, profileKeyPrefix+p.Name)
 	if err != nil {
-		return "", fmt.Errorf("读档案密钥失败（%s）: %w", p.Name, err)
+		return "", ekiterrors.Wrapf(err, "读档案密钥失败（%s）", p.Name)
 	}
 	if sealed != "" && s.key != nil {
 		plain, err := s.key.Open("llm", "api_key", sealed)
 		if err != nil {
-			return "", fmt.Errorf("解封档案密钥失败（%s）: %w", p.Name, err)
+			return "", ekiterrors.Wrapf(err, "解封档案密钥失败（%s）", p.Name)
 		}
 		return string(plain), nil
 	}
@@ -196,14 +196,14 @@ func (s *SettingsSvc) resolvePricing(ctx context.Context) (map[string]ModelPrice
 	}
 	raw, err := repo.GetSetting(ctx, s.db, settingKeyPricing)
 	if err != nil {
-		return base, false, fmt.Errorf("读定价覆盖失败: %w", err)
+		return base, false, ekiterrors.Wrap(err, "读定价覆盖失败")
 	}
 	if raw == "" {
 		return base, false, nil
 	}
 	var ov map[string]ModelPrice
 	if err := json.Unmarshal([]byte(raw), &ov); err != nil {
-		return base, false, fmt.Errorf("定价覆盖损坏: %w", err)
+		return base, false, ekiterrors.Wrap(err, "定价覆盖损坏")
 	}
 	maps.Copy(base, ov)
 	return base, true, nil
@@ -412,7 +412,7 @@ func (s *SettingsSvc) UpdateLLM(ctx context.Context, req UpdateLLMReq) (*LLMSett
 			return nil, err
 		}
 		if err := repo.PutSetting(ctx, s.db, settingKeyPricing, string(buf)); err != nil {
-			return nil, fmt.Errorf("写定价覆盖失败: %w", err)
+			return nil, ekiterrors.Wrap(err, "写定价覆盖失败")
 		}
 		if s.applyPricing != nil {
 			// lock-callback: safe 组合根装配为「推 scheduler 定价覆盖」闭包（调度面独立
@@ -427,7 +427,7 @@ func (s *SettingsSvc) UpdateLLM(ctx context.Context, req UpdateLLMReq) (*LLMSett
 			continue
 		}
 		if err := repo.DeleteSetting(ctx, s.db, profileKeyPrefix+p.Name); err != nil {
-			return nil, fmt.Errorf("吊销档案密钥失败（%s）: %w", p.Name, err)
+			return nil, ekiterrors.Wrapf(err, "吊销档案密钥失败（%s）", p.Name)
 		}
 		if k := os.Getenv(p.APIKeyEnv); k != "" {
 			keys[p.Name] = k
@@ -579,7 +579,7 @@ func (s *SettingsSvc) persistLLMProfiles(ctx context.Context, newProfiles []Mode
 		return err
 	}
 	if err := repo.PutSetting(ctx, s.db, settingKeyProfiles, string(buf)); err != nil {
-		return fmt.Errorf("写模型档案失败: %w", err)
+		return ekiterrors.Wrap(err, "写模型档案失败")
 	}
 	for _, p := range newProfiles {
 		plain := newKeys[p.Name]
@@ -588,16 +588,16 @@ func (s *SettingsSvc) persistLLMProfiles(ctx context.Context, newProfiles []Mode
 		}
 		sealed, err := s.key.Seal("llm", "api_key", []byte(plain))
 		if err != nil {
-			return fmt.Errorf("密封档案密钥失败（%s）: %w", p.Name, err)
+			return ekiterrors.Wrapf(err, "密封档案密钥失败（%s）", p.Name)
 		}
 		if err := repo.PutSetting(ctx, s.db, profileKeyPrefix+p.Name, sealed); err != nil {
-			return fmt.Errorf("写档案密钥失败（%s）: %w", p.Name, err)
+			return ekiterrors.Wrapf(err, "写档案密钥失败（%s）", p.Name)
 		}
 	}
 	for _, old := range oldSt.Profiles {
 		if !seen[old.Name] {
 			if err := repo.DeleteSetting(ctx, s.db, profileKeyPrefix+old.Name); err != nil {
-				return fmt.Errorf("摘除档案密钥失败（%s）: %w", old.Name, err)
+				return ekiterrors.Wrapf(err, "摘除档案密钥失败（%s）", old.Name)
 			}
 		}
 	}

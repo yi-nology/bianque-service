@@ -17,6 +17,8 @@ import (
 	"slices"
 	"strings"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/oekit/pkg/encoding"
 	"gopkg.in/yaml.v3"
 )
@@ -124,35 +126,35 @@ func loadPackKnowledge(fsys fs.FS, pack string) ([]PackKnowledgeDoc, error) {
 	}
 	raw, err := fs.ReadFile(fsys, path.Join(root, "manifest.yaml"))
 	if err != nil {
-		return nil, fmt.Errorf("%s/knowledge/manifest.yaml: %w", pack, err)
+		return nil, ekiterrors.Wrapf(err, "%s/knowledge/manifest.yaml", pack)
 	}
 	var manifest knowledgeManifest
 	if err := yaml.Unmarshal(raw, &manifest); err != nil {
-		return nil, fmt.Errorf("%s/knowledge/manifest.yaml 解析: %w", pack, err)
+		return nil, ekiterrors.Wrapf(err, "%s/knowledge/manifest.yaml 解析", pack)
 	}
 	if manifest.APIVersion != PackAPIVersion {
-		return nil, fmt.Errorf("%s/knowledge/manifest.yaml api_version=%d 与平台契约 %d 不兼容", pack, manifest.APIVersion, PackAPIVersion)
+		return nil, ekiterrors.Newf("%s/knowledge/manifest.yaml api_version=%d 与平台契约 %d 不兼容", pack, manifest.APIVersion, PackAPIVersion)
 	}
 	if manifest.Pack != "" && manifest.Pack != pack {
-		return nil, fmt.Errorf("%s/knowledge/manifest.yaml pack=%q 与目录名 %q 不一致", pack, manifest.Pack, pack)
+		return nil, ekiterrors.Newf("%s/knowledge/manifest.yaml pack=%q 与目录名 %q 不一致", pack, manifest.Pack, pack)
 	}
 	seen := map[string]bool{}
 	out := make([]PackKnowledgeDoc, 0, len(manifest.Docs))
 	for _, entry := range manifest.Docs {
 		rel := strings.TrimSpace(entry.Path)
 		if rel == "" {
-			return nil, fmt.Errorf("%s/knowledge/manifest.yaml 存在空 path", pack)
+			return nil, ekiterrors.Newf("%s/knowledge/manifest.yaml 存在空 path", pack)
 		}
 		if err := validateRelativePath(rel); err != nil {
-			return nil, fmt.Errorf("%s/knowledge/%s: %w", pack, rel, err)
+			return nil, ekiterrors.Wrapf(err, "%s/knowledge/%s", pack, rel)
 		}
 		if seen[rel] {
-			return nil, fmt.Errorf("%s/knowledge 文档重复: %s", pack, rel)
+			return nil, ekiterrors.Newf("%s/knowledge 文档重复: %s", pack, rel)
 		}
 		seen[rel] = true
 		content, err := fs.ReadFile(fsys, path.Join(root, rel))
 		if err != nil {
-			return nil, fmt.Errorf("%s/knowledge/%s 读取: %w", pack, rel, err)
+			return nil, ekiterrors.Wrapf(err, "%s/knowledge/%s 读取", pack, rel)
 		}
 		fm, err := parseKnowledgeFrontmatter(pack, rel, content)
 		if err != nil {
@@ -163,17 +165,17 @@ func loadPackKnowledge(fsys fs.FS, pack string) ([]PackKnowledgeDoc, error) {
 			layer = strings.TrimSpace(entry.Layer)
 		}
 		if layer == "" {
-			return nil, fmt.Errorf("%s/knowledge/%s: frontmatter 缺 layer（或 manifest docs.layer）", pack, rel)
+			return nil, ekiterrors.Newf("%s/knowledge/%s: frontmatter 缺 layer（或 manifest docs.layer）", pack, rel)
 		}
 		scope := strings.TrimSpace(fm.Scope)
 		if scope == "" {
 			scope = "global"
 		}
 		if scope != "global" {
-			return nil, fmt.Errorf("%s/knowledge/%s: scope=%q 非法（本期仅支持 global）", pack, rel, scope)
+			return nil, ekiterrors.Newf("%s/knowledge/%s: scope=%q 非法（本期仅支持 global）", pack, rel, scope)
 		}
 		if strings.TrimSpace(fm.Title) == "" {
-			return nil, fmt.Errorf("%s/knowledge/%s: frontmatter 缺 title", pack, rel)
+			return nil, ekiterrors.Newf("%s/knowledge/%s: frontmatter 缺 title", pack, rel)
 		}
 		out = append(out, PackKnowledgeDoc{
 			Path:  rel,
@@ -198,29 +200,29 @@ func loadPackRenderRules(fsys fs.FS, pack string) ([]PackRenderRule, error) {
 	}
 	raw, err := fs.ReadFile(fsys, path.Join(root, "charts.yaml"))
 	if err != nil {
-		return nil, fmt.Errorf("%s/render/charts.yaml: %w", pack, err)
+		return nil, ekiterrors.Wrapf(err, "%s/render/charts.yaml", pack)
 	}
 	var manifest renderManifest
 	if err := yaml.Unmarshal(raw, &manifest); err != nil {
-		return nil, fmt.Errorf("%s/render/charts.yaml 解析: %w", pack, err)
+		return nil, ekiterrors.Wrapf(err, "%s/render/charts.yaml 解析", pack)
 	}
 	if manifest.APIVersion != PackAPIVersion {
-		return nil, fmt.Errorf("%s/render/charts.yaml api_version=%d 与平台契约 %d 不兼容", pack, manifest.APIVersion, PackAPIVersion)
+		return nil, ekiterrors.Newf("%s/render/charts.yaml api_version=%d 与平台契约 %d 不兼容", pack, manifest.APIVersion, PackAPIVersion)
 	}
 	seen := map[string]bool{}
 	out := make([]PackRenderRule, 0, len(manifest.Rules))
 	for _, item := range manifest.Rules {
 		id := strings.TrimSpace(item.ID)
 		if id == "" {
-			return nil, fmt.Errorf("%s/render/charts.yaml 存在空规则 id", pack)
+			return nil, ekiterrors.Newf("%s/render/charts.yaml 存在空规则 id", pack)
 		}
 		if seen[id] {
-			return nil, fmt.Errorf("%s/render/charts.yaml 规则 id 重复: %s", pack, id)
+			return nil, ekiterrors.Newf("%s/render/charts.yaml 规则 id 重复: %s", pack, id)
 		}
 		seen[id] = true
 		tool := strings.TrimSpace(item.Match.Tool)
 		if tool == "" {
-			return nil, fmt.Errorf("%s/render/charts.yaml 规则 %s 缺 match.tool", pack, id)
+			return nil, ekiterrors.Newf("%s/render/charts.yaml 规则 %s 缺 match.tool", pack, id)
 		}
 		if err := validateRenderChart(pack, id, item.Foreach, item.Chart); err != nil {
 			return nil, err
@@ -245,12 +247,12 @@ func validateRenderPath(pack, id, field, value string, required bool) error {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		if required {
-			return fmt.Errorf("%s/render/charts.yaml 规则 %s: %s 不能为空", pack, id, field)
+			return ekiterrors.Newf("%s/render/charts.yaml 规则 %s: %s 不能为空", pack, id, field)
 		}
 		return nil
 	}
 	if strings.HasPrefix(value, "$") && !validRenderPath(value) {
-		return fmt.Errorf("%s/render/charts.yaml 规则 %s: %s 路径非法 %q", pack, id, field, value)
+		return ekiterrors.Newf("%s/render/charts.yaml 规则 %s: %s 路径非法 %q", pack, id, field, value)
 	}
 	return nil
 }
@@ -262,7 +264,7 @@ func validateRenderChart(pack, id, foreach string, chart RenderChart) error {
 	switch chart.Type {
 	case "bar", "line", "pie", "timeline", "topo":
 	default:
-		return fmt.Errorf("%s/render/charts.yaml 规则 %s: type=%q 非法（bar|line|pie|timeline|topo）", pack, id, chart.Type)
+		return ekiterrors.Newf("%s/render/charts.yaml 规则 %s: type=%q 非法（bar|line|pie|timeline|topo）", pack, id, chart.Type)
 	}
 	if err := validateRenderPath(pack, id, "title", chart.Title, true); err != nil {
 		return err
@@ -279,12 +281,12 @@ func validateRenderChart(pack, id, foreach string, chart RenderChart) error {
 	switch chart.PointFormat {
 	case "", "raw", "unix_ms", "unix_s":
 	default:
-		return fmt.Errorf("%s/render/charts.yaml 规则 %s: pointFormat=%q 非法", pack, id, chart.PointFormat)
+		return ekiterrors.Newf("%s/render/charts.yaml 规则 %s: pointFormat=%q 非法", pack, id, chart.PointFormat)
 	}
 	switch chart.BarValue {
 	case "", "last", "avg", "max", "min":
 	default:
-		return fmt.Errorf("%s/render/charts.yaml 规则 %s: barValue=%q 非法", pack, id, chart.BarValue)
+		return ekiterrors.Newf("%s/render/charts.yaml 规则 %s: barValue=%q 非法", pack, id, chart.BarValue)
 	}
 	for i, item := range chart.Items {
 		if err := validateRenderPath(pack, id, fmt.Sprintf("items[%d].label", i), item.Label, true); err != nil {
@@ -336,15 +338,15 @@ func parseKnowledgeFrontmatter(pack, rel string, content []byte) (knowledgeFront
 	var fm knowledgeFrontmatter
 	text := strings.ReplaceAll(string(content), "\r\n", "\n")
 	if !strings.HasPrefix(text, "---\n") {
-		return fm, fmt.Errorf("%s/knowledge/%s: 缺少 frontmatter（--- 开头）", pack, rel)
+		return fm, ekiterrors.Newf("%s/knowledge/%s: 缺少 frontmatter（--- 开头）", pack, rel)
 	}
 	rest := text[4:]
 	end := strings.Index(rest, "\n---")
 	if end < 0 {
-		return fm, fmt.Errorf("%s/knowledge/%s: frontmatter 未闭合", pack, rel)
+		return fm, ekiterrors.Newf("%s/knowledge/%s: frontmatter 未闭合", pack, rel)
 	}
 	if err := yaml.Unmarshal([]byte(rest[:end]), &fm); err != nil {
-		return fm, fmt.Errorf("%s/knowledge/%s frontmatter 解析: %w", pack, rel, err)
+		return fm, ekiterrors.Wrapf(err, "%s/knowledge/%s frontmatter 解析", pack, rel)
 	}
 	return fm, nil
 }
@@ -352,7 +354,7 @@ func parseKnowledgeFrontmatter(pack, rel string, content []byte) (knowledgeFront
 func validateRelativePath(rel string) error {
 	clean := path.Clean(rel)
 	if clean != rel || strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, "../") || rel == ".." {
-		return fmt.Errorf("路径必须是不含 . / .. 的相对 slash 路径")
+		return ekiterrors.New("路径必须是不含 . / .. 的相对 slash 路径")
 	}
 	return nil
 }
@@ -419,7 +421,7 @@ func validateWriteToolGrants(defs []*AgentDef, decls map[string]MCPDecl) error {
 			}
 			for _, tool := range grant.Allow {
 				if slices.Contains(decl.WriteTools, tool) {
-					return fmt.Errorf("%s: 写工具 %s/%s 不得授予 LLM（写操作走 changes 编目+审批）", def.Slug, grant.Server, tool)
+					return ekiterrors.Newf("%s: 写工具 %s/%s 不得授予 LLM（写操作走 changes 编目+审批）", def.Slug, grant.Server, tool)
 				}
 			}
 		}

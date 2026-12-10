@@ -20,6 +20,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 )
 
 // defaultHubURL 官方 hub 仓（bianque-hub）；--url 缺省与错误指路都以此为口径。
@@ -99,14 +101,14 @@ func singlePositional(names []string, trailing []string) (string, error) {
 	case 1:
 		return all[0], nil
 	default:
-		return "", fmt.Errorf("多余参数：%s（包名给一个即可）", strings.Join(all, " "))
+		return "", ekiterrors.Newf("多余参数：%s（包名给一个即可）", strings.Join(all, " "))
 	}
 }
 
 // mergePackName 位置参与 --pack 合并：只有一方用一方；两方冲突即错。
 func mergePackName(flagVal, lead string) (string, error) {
 	if flagVal != "" && lead != "" && flagVal != lead {
-		return "", fmt.Errorf("位置参 %q 与 --pack %q 不一致（择一即可）", lead, flagVal)
+		return "", ekiterrors.Newf("位置参 %q 与 --pack %q 不一致（择一即可）", lead, flagVal)
 	}
 	if flagVal != "" {
 		return flagVal, nil
@@ -131,7 +133,7 @@ var probeInstance = apiProbe
 // what 用于错误文案（安装目标/本地对照面/升级目标实例）。
 func resolveTarget(apiFlag, destFlag string, what string) (target, error) {
 	if apiFlag != "" && destFlag != "" {
-		return target{}, fmt.Errorf("--api 与 --dest 二选一（API 模式走登记面，落盘模式直写 experts 目录）")
+		return target{}, ekiterrors.New("--api 与 --dest 二选一（API 模式走登记面，落盘模式直写 experts 目录）")
 	}
 	if apiFlag != "" {
 		return target{API: normalizeAPIBase(apiFlag)}, nil
@@ -145,7 +147,7 @@ func resolveTarget(apiFlag, destFlag string, what string) (target, error) {
 	if probeInstance(defaultAPIBase) {
 		return target{API: defaultAPIBase, Auto: true}, nil
 	}
-	return target{}, fmt.Errorf(
+	return target{}, ekiterrors.Newf(
 		"未指定%s：本机 %s（缺省端口）未发现扁鹊实例。二选一：\n"+
 			"  a) API 模式（推荐，登记面/原子升级/插件页可管）：--api %s [--user admin --pass <口令> | --token <JWT>]"+
 			"（服务没起先起服务；非缺省端口用 --api 指到实际地址，或 BQMT_API 常设）\n"+
@@ -210,7 +212,7 @@ func resolveHubDir(flagVal string) (string, error) {
 			return sib, nil
 		}
 	}
-	return "", fmt.Errorf("未指定 --hub 且无法自动识别 hub 目录（已试当前目录 packs/ 与同级 ../bianque-hub；给 --hub <目录> 或常设 %s）", envHubDir)
+	return "", ekiterrors.Newf("未指定 --hub 且无法自动识别 hub 目录（已试当前目录 packs/ 与同级 ../bianque-hub；给 --hub <目录> 或常设 %s）", envHubDir)
 }
 
 // emitJSON --json 机器可读面：缩进两格、键名 snake_case 稳定，root 带 schema 版本。

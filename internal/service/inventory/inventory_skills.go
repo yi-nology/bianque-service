@@ -38,7 +38,7 @@ type SkillRow struct {
 func (s *InventorySvc) Skills(ctx context.Context) ([]SkillRow, error) {
 	snap := s.store.Load()
 	if snap == nil || snap.Skills == nil {
-		return nil, fmt.Errorf("引擎快照未就绪")
+		return nil, ekiterrors.New("引擎快照未就绪")
 	}
 	usedBy := map[string][]string{}
 	if lin := s.lineageView(); lin != nil {
@@ -67,7 +67,7 @@ func (s *InventorySvc) Skills(ctx context.Context) ([]SkillRow, error) {
 func (s *InventorySvc) LineageFocus(focus string, depth int) (*content.LineageFocus, error) {
 	lin := s.lineageView()
 	if lin == nil {
-		return nil, fmt.Errorf("引擎快照未就绪")
+		return nil, ekiterrors.New("引擎快照未就绪")
 	}
 	res, ok := lin.Focus(focus, depth)
 	if !ok {
@@ -81,7 +81,7 @@ func (s *InventorySvc) LineageFocus(focus string, depth int) (*content.LineageFo
 func (s *InventorySvc) SkillParts(name string) (skills.SkillMeta, string, error) {
 	snap := s.store.Load()
 	if snap == nil || snap.Skills == nil {
-		return skills.SkillMeta{}, "", fmt.Errorf("引擎快照未就绪")
+		return skills.SkillMeta{}, "", ekiterrors.New("引擎快照未就绪")
 	}
 	body, ok := snap.Skills.Body(name)
 	if !ok {
@@ -98,31 +98,31 @@ func (s *InventorySvc) SkillParts(name string) (skills.SkillMeta, string, error)
 func (s *InventorySvc) writeSkill(name, reloadErrLabel string, rewrite func(raw string) (string, error)) error {
 	snap := s.store.Load()
 	if snap == nil || snap.Skills == nil {
-		return fmt.Errorf("引擎快照未就绪")
+		return ekiterrors.New("引擎快照未就绪")
 	}
 	meta := snap.Skills.Describe(name)
 	if meta.Path == "" {
-		return fmt.Errorf("技能 %q 无路径（非包资产？）", name)
+		return ekiterrors.Newf("技能 %q 无路径（非包资产？）", name)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	abs := filepath.Join(s.expertsDir, filepath.FromSlash(meta.Path))
 	raw, err := os.ReadFile(abs)
 	if err != nil {
-		return fmt.Errorf("读取 %s 失败: %w", meta.Path, err)
+		return ekiterrors.Wrapf(err, "读取 %s 失败", meta.Path)
 	}
 	out, err := rewrite(string(raw))
 	if err != nil {
-		return fmt.Errorf("%s: %w", meta.Path, err)
+		return ekiterrors.Wrapf(err, "%s", meta.Path)
 	}
 	if err := writeFileAtomic(abs, []byte(out)); err != nil {
-		return fmt.Errorf("写回失败（文件系统只读？）: %w", err)
+		return ekiterrors.Wrap(err, "写回失败（文件系统只读？）")
 	}
 	if s.reload != nil {
 		// lock-callback: safe 组合根装配为 `experts.Reload`（专家面独立锁）——不取
 		// inventory.mu；批次五十三撤销共享互斥后两服务锁互不相干。
 		if err := s.reload(); err != nil {
-			return fmt.Errorf("%s已写入但重载失败（下次 reload 生效）: %w", reloadErrLabel, err)
+			return ekiterrors.Wrapf(err, "%s已写入但重载失败（下次 reload 生效）", reloadErrLabel)
 		}
 	}
 	return nil
@@ -146,7 +146,7 @@ func (s *InventorySvc) SetSkillContent(name, body, operator string) error {
 // 只读文件系统/写失败明确报错（定义层变更，不做 DB 覆盖）。
 func (s *InventorySvc) SetSkillMode(ctx context.Context, name, mode, operator string) error {
 	if mode != skills.ModeStatic && mode != skills.ModeOnDemand {
-		return fmt.Errorf("mode 非法 %q（static|on_demand）", mode)
+		return ekiterrors.Newf("mode 非法 %q（static|on_demand）", mode)
 	}
 	if err := s.writeSkill(name, "mode ", func(raw string) (string, error) {
 		return skills.RewriteMode(raw, mode)
@@ -222,16 +222,16 @@ func (s *InventorySvc) CreateSkill(pack, name, description, content, operator st
 		return "", ekiterrors.NewConflictError(fmt.Sprintf("目标目录已存在: %s", filepath.ToSlash(pack)+"/skills/"+name))
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", fmt.Errorf("建目录失败: %w", err)
+		return "", ekiterrors.Wrap(err, "建目录失败")
 	}
 	if err := writeFileAtomic(filepath.Join(dir, "SKILL.md"), []byte(content)); err != nil {
-		return "", fmt.Errorf("写盘失败（文件系统只读？）: %w", err)
+		return "", ekiterrors.Wrap(err, "写盘失败（文件系统只读？）")
 	}
 	if s.reload != nil {
 		// lock-callback: safe 组合根装配为 `experts.Reload`（专家面独立锁）——不取
 		// inventory.mu；批次五十三撤销共享互斥后两服务锁互不相干。
 		if err := s.reload(); err != nil {
-			return "", fmt.Errorf("已写入但重载失败（下次 reload 生效）: %w", err)
+			return "", ekiterrors.Wrap(err, "已写入但重载失败（下次 reload 生效）")
 		}
 	}
 	s.emit(eventbus.EventSkillUpdated, "info", map[string]any{
@@ -254,7 +254,7 @@ func RewriteFrontmatterDescription(content, description string) (string, error) 
 		}
 	}
 	if start < 0 {
-		return "", fmt.Errorf("frontmatter 缺失（无 --- 开栏）")
+		return "", ekiterrors.New("frontmatter 缺失（无 --- 开栏）")
 	}
 	end := -1 // 次个 --- 闭栏
 	for i := start + 1; i < len(lines); i++ {
@@ -264,7 +264,7 @@ func RewriteFrontmatterDescription(content, description string) (string, error) 
 		}
 	}
 	if end < 0 {
-		return "", fmt.Errorf("frontmatter 未闭合（缺 --- 闭栏）")
+		return "", ekiterrors.New("frontmatter 未闭合（缺 --- 闭栏）")
 	}
 	descIdx, nameIdx := -1, -1
 	for i := start + 1; i < end; i++ {
@@ -288,7 +288,7 @@ func RewriteFrontmatterDescription(content, description string) (string, error) 
 		copy(lines[nameIdx+2:], lines[nameIdx+1:])
 		lines[nameIdx+1] = newLine
 	default:
-		return "", fmt.Errorf("frontmatter 缺 name/description 行，无法写入 description")
+		return "", ekiterrors.New("frontmatter 缺 name/description 行，无法写入 description")
 	}
 	return strings.Join(lines, "\n"), nil
 }

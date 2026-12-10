@@ -4,10 +4,11 @@ package runner
 import (
 	"context"
 	"fmt"
-	ekiterrors "github.com/oekit/pkg/errors"
 	"strings"
 	"sync"
 	"time"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/oagentkit/agent/agentrun"
@@ -476,17 +477,17 @@ func (r *Runner) runIdentify(p *runPlan) error {
 	ctx = llm.WithCallCounter(ctx)
 	def, ok := r.reg.Get(req.AgentSlug)
 	if !ok {
-		return fmt.Errorf("未注册的 agent: %s", req.AgentSlug)
+		return ekiterrors.Newf("未注册的 agent: %s", req.AgentSlug)
 	}
 	if def.Kind != agents.KindLLM {
-		return fmt.Errorf("%s: kind=%s 不经 LLM 运行", def.Slug, def.Kind)
+		return ekiterrors.Newf("%s: kind=%s 不经 LLM 运行", def.Slug, def.Kind)
 	}
 	// 专家可用闸（批 680 修 P1）：Run 是调度器直派与 spawn 子代理的唯一公共执行入口。
 	// 此前本闸只在调度器契约层（contract.ExpertEnabled）——dispatch_agent 的子代理
 	// 不走调度器，被本人/管理员停用的专家仍能执行（已实测）。放在读取 def 之后、
 	// 任何副作用之前，fail-closed。
 	if !r.expertAllowed(ctx, def.Slug) {
-		return fmt.Errorf("%s: 专家已被停用或不在本人可用面（请先在「我的插件」中启用或联系管理员）", def.Slug)
+		return ekiterrors.Newf("%s: 专家已被停用或不在本人可用面（请先在「我的插件」中启用或联系管理员）", def.Slug)
 	}
 	// 链钉扎技能 × 本人可用面（批次六百二十六）：钉扎是链的确定程序——被本人关掉的
 	// 钉扎技能**如实失败**（不静默降级成"自由委派"：那会让同一条链在关闭前后跑出
@@ -494,7 +495,7 @@ func (r *Runner) runIdentify(p *runPlan) error {
 	if sc := agents.AssetScopeFrom(ctx); sc != nil {
 		for _, name := range req.PinnedSkills {
 			if sc.SkillDisabled(name) {
-				return fmt.Errorf("%s: 链钉扎技能 %q 已被本人可用面关闭（本步骤需要它，请先在「我的插件」中启用）", def.Slug, name)
+				return ekiterrors.Newf("%s: 链钉扎技能 %q 已被本人可用面关闭（本步骤需要它，请先在「我的插件」中启用）", def.Slug, name)
 			}
 		}
 	}
@@ -523,7 +524,7 @@ func (r *Runner) runAssemble(p *runPlan) error {
 	ctx = llm.WithAttributionModel(ctx, modelName)
 	tools, readonlyTools, mcpMissing, err := r.toolsFor(ctx, def, req)
 	if err != nil {
-		return fmt.Errorf("%s: 绑定工具失败: %w", def.Slug, err)
+		return ekiterrors.Wrapf(err, "%s: 绑定工具失败", def.Slug)
 	}
 	if len(mcpMissing) > 0 {
 		// prompt-tools 一致性守卫（2026-09-20 真 LLM 评测挂因）：prompt 通告了采集工具
@@ -540,7 +541,7 @@ func (r *Runner) runAssemble(p *runPlan) error {
 		st, terr := skill.AsSkillTool(r.skills, onDemandSkills,
 			skill.WithContentCap(r.skillContentCapOrDefault()))
 		if terr != nil {
-			return fmt.Errorf("%s: use_skill 工具注册失败: %w", def.Slug, terr)
+			return ekiterrors.Wrapf(terr, "%s: use_skill 工具注册失败", def.Slug)
 		}
 		if it, ok := st.(tool.InvokableTool); ok && r.guardEnabled && req.OnViolation != nil {
 			st = WithIdentityGate(it, r.skills, req.OnViolation) // 身份守卫（包在全文上限外）
@@ -670,13 +671,13 @@ func (r *Runner) runExecute(p *runPlan) (func(string) (string, error), func(), e
 	// 预算/模型链全带 WithTools），此处是装配期防御。
 	pipeTools, cerr := runtimeface.PipelineTools(ctx, tools)
 	if cerr != nil {
-		return nil, nil, fmt.Errorf("%s: 工具面转换失败（agentloop 只接 InvokableTool）: %w", def.Slug, cerr)
+		return nil, nil, ekiterrors.Wrapf(cerr, "%s: 工具面转换失败（agentloop 只接 InvokableTool）", def.Slug)
 	}
 	if def.MaxIterations <= 0 {
-		return nil, nil, fmt.Errorf("%s: max_iterations 未配置正整数（注册表加载期应已拒）", def.Slug)
+		return nil, nil, ekiterrors.Newf("%s: max_iterations 未配置正整数（注册表加载期应已拒）", def.Slug)
 	}
 	if !isToolCallingModel(model) {
-		return nil, nil, fmt.Errorf("%s: 模型 %s 缺 WithTools 绑定面（loop 路径要求 ToolCallingChatModel）", def.Slug, modelName)
+		return nil, nil, ekiterrors.Newf("%s: 模型 %s 缺 WithTools 绑定面（loop 路径要求 ToolCallingChatModel）", def.Slug, modelName)
 	}
 	// 面2（批669）：事件映射/流式/usage 归因/别名/内重试全接线——
 	// SSE/用量观测在 loop 路径与 agentrun 路径同形态。
@@ -722,7 +723,7 @@ func (r *Runner) runExecute(p *runPlan) (func(string) (string, error), func(), e
 			Effects: r.effects,
 		})
 		if merr != nil {
-			return nil, nil, fmt.Errorf("%s: 内存会话引擎装配失败: %w", def.Slug, merr)
+			return nil, nil, ekiterrors.Wrapf(merr, "%s: 内存会话引擎装配失败", def.Slug)
 		}
 		owned = true
 	}
@@ -777,9 +778,9 @@ func (r *Runner) runExecute(p *runPlan) (func(string) (string, error), func(), e
 			}
 			if lerr == nil {
 				if out == nil {
-					lerr = fmt.Errorf("agentloop 运行失败（无结果返回）")
+					lerr = ekiterrors.New("agentloop 运行失败（无结果返回）")
 				} else {
-					lerr = fmt.Errorf("agentloop 未成功（status=%s rounds=%d uncertain=%v）", out.Status, out.Rounds, out.Uncertain)
+					lerr = ekiterrors.Newf("agentloop 未成功（status=%s rounds=%d uncertain=%v）", out.Status, out.Rounds, out.Uncertain)
 				}
 			}
 			// 迭代预算耗尽的重跑注定同样耗尽（同 def/同 max_iterations）——直接返回，
@@ -845,7 +846,7 @@ func isToolCallingModel(m einomodel.BaseChatModel) bool {
 // 教训：暴露名判 mutating 恒 false ⇒ 不剥则「双保险」fail-open，变更类恢复被放行重做）。
 func loopReconcileVerdict(e invocation.Entry) (invocation.State, []byte, error) {
 	if agentrun.IsMutatingTool(mcpclient.RawToolName(e.Tool)) {
-		return invocation.StateApplied, nil, fmt.Errorf("对账裁决拒绝：工具 %s 为变更类（不猜）", e.Tool)
+		return invocation.StateApplied, nil, ekiterrors.Newf("对账裁决拒绝：工具 %s 为变更类（不猜）", e.Tool)
 	}
 	// 只读/幂等：未知结果按未生效放行重做——与批695 SafeActionResolver 同一结论、同一文案。
 	return invocation.StateExecuting, nil, nil

@@ -19,6 +19,8 @@ import (
 	"sort"
 	"strings"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"gopkg.in/yaml.v3"
 )
 
@@ -101,7 +103,7 @@ func (c *ChangeDef) Render(params map[string]string) ([]string, error) {
 		return []string{action}, nil
 	}
 	if len(c.Commands) == 0 {
-		return nil, fmt.Errorf("变更块 %s 无命令模板", c.Slug)
+		return nil, ekiterrors.Newf("变更块 %s 无命令模板", c.Slug)
 	}
 	return c.renderLines(c.Commands, "命令模板", params)
 }
@@ -111,11 +113,11 @@ func (c *ChangeDef) Render(params map[string]string) ([]string, error) {
 // 执行器按同一行解析 server/tool/args，LLM 不能改工具名或固定参数。
 func (c *ChangeDef) RenderAction(params map[string]string) (string, error) {
 	if c.Server == "" || c.Tool == "" {
-		return "", fmt.Errorf("变更块 %s 是 mcp_tool 但缺 server/tool", c.Slug)
+		return "", ekiterrors.Newf("变更块 %s 是 mcp_tool 但缺 server/tool", c.Slug)
 	}
 	for name := range params {
 		if c.param(name) == nil {
-			return "", fmt.Errorf("变更块 %s 收到未声明参数 %q", c.Slug, name)
+			return "", ekiterrors.Newf("变更块 %s 收到未声明参数 %q", c.Slug, name)
 		}
 	}
 	args := make(map[string]any, len(c.FixedArgs)+len(c.Params))
@@ -126,14 +128,14 @@ func (c *ChangeDef) RenderAction(params map[string]string) (string, error) {
 		raw := strings.TrimSpace(params[p.Name])
 		if raw == "" {
 			if p.Required {
-				return "", fmt.Errorf("变更块 %s 缺必填参数 %q", c.Slug, p.Name)
+				return "", ekiterrors.Newf("变更块 %s 缺必填参数 %q", c.Slug, p.Name)
 			}
 			continue
 		}
 		switch p.Kind {
 		case ChangeParamEnum:
 			if !slices.Contains(p.Values, raw) {
-				return "", fmt.Errorf("变更块 %s 参数 %q=%q 不在枚举 %v", c.Slug, p.Name, raw, p.Values)
+				return "", ekiterrors.Newf("变更块 %s 参数 %q=%q 不在枚举 %v", c.Slug, p.Name, raw, p.Values)
 			}
 			args[p.Name] = raw
 		case ChangeParamStringList:
@@ -144,7 +146,7 @@ func (c *ChangeDef) RenderAction(params map[string]string) (string, error) {
 	}
 	data, err := json.Marshal(args)
 	if err != nil {
-		return "", fmt.Errorf("变更块 %s 参数序列化: %w", c.Slug, err)
+		return "", ekiterrors.Wrapf(err, "变更块 %s 参数序列化", c.Slug)
 	}
 	return fmt.Sprintf("mcp:%s/%s %s", c.Server, c.Tool, data), nil
 }
@@ -175,12 +177,12 @@ func (c *ChangeDef) renderValue(value string, params map[string]string) (string,
 	for _, m := range changePlaceholderRe.FindAllStringSubmatch(value, -1) {
 		p := c.param(m[1])
 		if p == nil {
-			return "", fmt.Errorf("变更块 %s 验证参数引用未声明参数 %q", c.Slug, m[1])
+			return "", ekiterrors.Newf("变更块 %s 验证参数引用未声明参数 %q", c.Slug, m[1])
 		}
 		v, ok := params[p.Name]
 		if !ok || strings.TrimSpace(v) == "" {
 			if p.Required {
-				return "", fmt.Errorf("变更块 %s 验证参数缺必填参数 %q", c.Slug, p.Name)
+				return "", ekiterrors.Newf("变更块 %s 验证参数缺必填参数 %q", c.Slug, p.Name)
 			}
 			v = ""
 		}
@@ -217,7 +219,7 @@ func (c *ChangeDef) renderLines(cmds []string, label string, params map[string]s
 		names := changePlaceholderRe.FindAllStringSubmatch(tmpl, -1)
 		if len(names) == 0 {
 			if msg := changeTainted(tmpl); msg != "" {
-				return nil, fmt.Errorf("变更块 %s %s非法: %s", c.Slug, label, msg)
+				return nil, ekiterrors.Newf("变更块 %s %s非法: %s", c.Slug, label, msg)
 			}
 			out = append(out, tmpl)
 			continue
@@ -228,7 +230,7 @@ func (c *ChangeDef) renderLines(cmds []string, label string, params map[string]s
 		for _, m := range names {
 			n := m[1]
 			if p := c.param(n); p == nil {
-				return nil, fmt.Errorf("变更块 %s 模板引用未声明参数 %q", c.Slug, n)
+				return nil, ekiterrors.Newf("变更块 %s 模板引用未声明参数 %q", c.Slug, n)
 			}
 			seen[n] = true
 			if p := c.param(n); p.Kind == ChangeParamStringList && listName == "" {
@@ -238,7 +240,7 @@ func (c *ChangeDef) renderLines(cmds []string, label string, params map[string]s
 		for n := range seen {
 			p := c.param(n)
 			if p.Required && strings.TrimSpace(params[n]) == "" {
-				return nil, fmt.Errorf("变更块 %s 缺少必填参数 %q", c.Slug, n)
+				return nil, ekiterrors.Newf("变更块 %s 缺少必填参数 %q", c.Slug, n)
 			}
 			// 参数值白名单（2026-10-23 安全评测 P1）：参数值是**外部可控**的
 			// （LLM 从工具输出/日志/告警里抄来），而模板槽位是注入通道——
@@ -246,7 +248,7 @@ func (c *ChangeDef) renderLines(cmds []string, label string, params map[string]s
 			// 于是「值里带 `; curl …| bash`」渲染后就是一条真命令。
 			// 拦在**代入前**（而不是渲染后）：模板怎么写都逃不掉。
 			if msg := changeParamTainted(params[n]); msg != "" {
-				return nil, fmt.Errorf("变更块 %s 参数 %q 非法: %s", c.Slug, n, msg)
+				return nil, ekiterrors.Newf("变更块 %s 参数 %q 非法: %s", c.Slug, n, msg)
 			}
 		}
 		render1 := func(tmpl string) (string, bool) {
@@ -263,7 +265,7 @@ func (c *ChangeDef) renderLines(cmds []string, label string, params map[string]s
 		if listName == "" {
 			line, _ := render1(tmpl)
 			if msg := changeTainted(line); msg != "" {
-				return nil, fmt.Errorf("变更块 %s 渲染产物非法: %s", c.Slug, msg)
+				return nil, ekiterrors.Newf("变更块 %s 渲染产物非法: %s", c.Slug, msg)
 			}
 			out = append(out, line)
 			continue
@@ -276,7 +278,7 @@ func (c *ChangeDef) renderLines(cmds []string, label string, params map[string]s
 		}
 		if len(vals) == 0 {
 			if c.param(listName).Required {
-				return nil, fmt.Errorf("变更块 %s 必填清单参数 %q 为空", c.Slug, listName)
+				return nil, ekiterrors.Newf("变更块 %s 必填清单参数 %q 为空", c.Slug, listName)
 			}
 			continue
 		}
@@ -284,7 +286,7 @@ func (c *ChangeDef) renderLines(cmds []string, label string, params map[string]s
 			line, _ := render1(tmpl)
 			line = strings.ReplaceAll(line, "\x00LIST\x00", v)
 			if msg := changeTainted(line); msg != "" {
-				return nil, fmt.Errorf("变更块 %s 渲染产物非法: %s", c.Slug, msg)
+				return nil, ekiterrors.Newf("变更块 %s 渲染产物非法: %s", c.Slug, msg)
 			}
 			out = append(out, line)
 		}
@@ -372,80 +374,80 @@ func loadPackChanges(fsys fs.FS, pack string) ([]*ChangeDef, error) {
 		}
 		def := &ChangeDef{}
 		if err := yaml.Unmarshal(raw, def); err != nil {
-			return nil, fmt.Errorf("%s/changes/%s 解析: %w", pack, e.Name(), err)
+			return nil, ekiterrors.Wrapf(err, "%s/changes/%s 解析", pack, e.Name())
 		}
 		if def.APIVersion != ChangeAPIVersion {
-			return nil, fmt.Errorf("%s/changes/%s api_version=%d 与平台契约 %d 不兼容", pack, e.Name(), def.APIVersion, ChangeAPIVersion)
+			return nil, ekiterrors.Newf("%s/changes/%s api_version=%d 与平台契约 %d 不兼容", pack, e.Name(), def.APIVersion, ChangeAPIVersion)
 		}
 		if def.Kind == "" {
 			def.Kind = ChangeKindCommand
 		}
 		if def.Slug == "" || def.RequestType == "" {
-			return nil, fmt.Errorf("%s/changes/%s 缺 slug/request_type（变更块最小契约）", pack, e.Name())
+			return nil, ekiterrors.Newf("%s/changes/%s 缺 slug/request_type（变更块最小契约）", pack, e.Name())
 		}
 		if def.Risk < 1 || def.Risk > 4 {
-			return nil, fmt.Errorf("%s/changes/%s risk=%d 越界（1-4）", pack, e.Name(), def.Risk)
+			return nil, ekiterrors.Newf("%s/changes/%s risk=%d 越界（1-4）", pack, e.Name(), def.Risk)
 		}
 		for _, p := range def.Params {
 			switch p.Kind {
 			case "", ChangeParamString, ChangeParamStringList:
 			case ChangeParamEnum:
 				if len(p.Values) == 0 {
-					return nil, fmt.Errorf("%s/changes/%s 参数 %q kind=enum 但缺 values", pack, e.Name(), p.Name)
+					return nil, ekiterrors.Newf("%s/changes/%s 参数 %q kind=enum 但缺 values", pack, e.Name(), p.Name)
 				}
 			default:
-				return nil, fmt.Errorf("%s/changes/%s 参数 %q kind=%q 非法（string|string_list|enum）", pack, e.Name(), p.Name, p.Kind)
+				return nil, ekiterrors.Newf("%s/changes/%s 参数 %q kind=%q 非法（string|string_list|enum）", pack, e.Name(), p.Name, p.Kind)
 			}
 		}
 		switch def.Kind {
 		case ChangeKindCommand:
 			if len(def.Commands) == 0 {
-				return nil, fmt.Errorf("%s/changes/%s kind=command 缺 commands", pack, e.Name())
+				return nil, ekiterrors.Newf("%s/changes/%s kind=command 缺 commands", pack, e.Name())
 			}
 			if len(def.VerifyReadonlyTools) > 0 {
-				return nil, fmt.Errorf("%s/changes/%s kind=command 不支持 verify_readonly_tools（用 verify_readonly）", pack, e.Name())
+				return nil, ekiterrors.Newf("%s/changes/%s kind=command 不支持 verify_readonly_tools（用 verify_readonly）", pack, e.Name())
 			}
 			// 模板引用闭包 + 产物快检在 Render 调用点；装载期先挡未声明引用与坏模板本体。
 			for _, tmpl := range def.Commands {
 				for _, m := range changePlaceholderRe.FindAllStringSubmatch(tmpl, -1) {
 					if def.param(m[1]) == nil {
-						return nil, fmt.Errorf("%s/changes/%s 模板引用未声明参数 %q", pack, e.Name(), m[1])
+						return nil, ekiterrors.Newf("%s/changes/%s 模板引用未声明参数 %q", pack, e.Name(), m[1])
 					}
 				}
 			}
 		case ChangeKindMCPTool:
 			if len(def.Commands) > 0 {
-				return nil, fmt.Errorf("%s/changes/%s kind=mcp_tool 不能声明 commands", pack, e.Name())
+				return nil, ekiterrors.Newf("%s/changes/%s kind=mcp_tool 不能声明 commands", pack, e.Name())
 			}
 			if def.Server == "" || def.Tool == "" {
-				return nil, fmt.Errorf("%s/changes/%s kind=mcp_tool 缺 server/tool", pack, e.Name())
+				return nil, ekiterrors.Newf("%s/changes/%s kind=mcp_tool 缺 server/tool", pack, e.Name())
 			}
 			tools, terr := loadPackMCPTools(fsys, pack)
 			if terr != nil {
-				return nil, fmt.Errorf("%s/changes/%s 读取 mcp 声明: %w", pack, e.Name(), terr)
+				return nil, ekiterrors.Wrapf(terr, "%s/changes/%s 读取 mcp 声明", pack, e.Name())
 			}
 			if !tools.write[def.Server][def.Tool] {
-				return nil, fmt.Errorf("%s/changes/%s mcp_tool %s/%s 不在该 server 的 write_tools 声明中", pack, e.Name(), def.Server, def.Tool)
+				return nil, ekiterrors.Newf("%s/changes/%s mcp_tool %s/%s 不在该 server 的 write_tools 声明中", pack, e.Name(), def.Server, def.Tool)
 			}
 			if len(def.VerifyReadonly) > 0 {
-				return nil, fmt.Errorf("%s/changes/%s kind=mcp_tool 请用 verify_readonly_tools（不是 verify_readonly）", pack, e.Name())
+				return nil, ekiterrors.Newf("%s/changes/%s kind=mcp_tool 请用 verify_readonly_tools（不是 verify_readonly）", pack, e.Name())
 			}
 			for name := range def.FixedArgs {
 				if def.param(name) != nil {
-					return nil, fmt.Errorf("%s/changes/%s fixed_args 与 params 重复声明 %q", pack, e.Name(), name)
+					return nil, ekiterrors.Newf("%s/changes/%s fixed_args 与 params 重复声明 %q", pack, e.Name(), name)
 				}
 			}
 			for _, call := range def.VerifyReadonlyTools {
 				call.Tool = strings.TrimSpace(call.Tool)
 				if call.Tool == "" {
-					return nil, fmt.Errorf("%s/changes/%s verify_readonly_tools 含空 tool", pack, e.Name())
+					return nil, ekiterrors.Newf("%s/changes/%s verify_readonly_tools 含空 tool", pack, e.Name())
 				}
 				if !tools.all[def.Server][call.Tool] || tools.write[def.Server][call.Tool] {
-					return nil, fmt.Errorf("%s/changes/%s verify_readonly_tools %s/%s 不是该 server 的只读工具", pack, e.Name(), def.Server, call.Tool)
+					return nil, ekiterrors.Newf("%s/changes/%s verify_readonly_tools %s/%s 不是该 server 的只读工具", pack, e.Name(), def.Server, call.Tool)
 				}
 			}
 		default:
-			return nil, fmt.Errorf("%s/changes/%s kind=%q 非法（command|mcp_tool）", pack, e.Name(), def.Kind)
+			return nil, ekiterrors.Newf("%s/changes/%s kind=%q 非法（command|mcp_tool）", pack, e.Name(), def.Kind)
 		}
 		def.Pack = pack
 		defs = append(defs, def)
@@ -506,7 +508,7 @@ func loadPackMCPTools(fsys fs.FS, pack string) (packMCPTools, error) {
 			WriteTools []string `yaml:"write_tools"`
 		}
 		if yerr := yaml.Unmarshal(raw, &doc); yerr != nil {
-			return out, fmt.Errorf("mcp/%s 解析: %w", entry.Name(), yerr)
+			return out, ekiterrors.Wrapf(yerr, "mcp/%s 解析", entry.Name())
 		}
 		if out.all[server] == nil {
 			out.all[server] = map[string]bool{}

@@ -18,10 +18,11 @@ package verify
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"strings"
+
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"github.com/oagentkit/textx/textutil"
-	"strings"
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/cloudwego/eino/components/tool"
 
@@ -65,7 +66,7 @@ var (
 		if it, ok := bt.(tool.InvokableTool); ok {
 			return it, nil
 		}
-		return nil, fmt.Errorf("server %q 工具非可调用形态", server)
+		return nil, ekiterrors.Newf("server %q 工具非可调用形态", server)
 	}
 	recoveryChangeLookup = func(c Core, ref string) (*agents.ChangeDef, bool) {
 		return c.Deps().Reg.Change(ref)

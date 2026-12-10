@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/app/server"
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
@@ -143,14 +145,14 @@ func buildHTTPServer(rootCtx context.Context, cfg *conf.Config, log logx.Logger,
 			return "", err
 		}
 		if !ok {
-			return "", fmt.Errorf("无权访问该会话")
+			return "", ekiterrors.New("无权访问该会话")
 		}
 		sess, _, err := sessions.Get(ctx, sessionID)
 		if err != nil {
 			return "", err
 		}
 		if sess == nil {
-			return "", fmt.Errorf("会话不存在")
+			return "", ekiterrors.New("会话不存在")
 		}
 		return sess.Host, nil
 	})
@@ -194,7 +196,7 @@ func buildHTTPServer(rootCtx context.Context, cfg *conf.Config, log logx.Logger,
 		dropped := strings.Join(cfg.MCP.Dropped, "、")
 		healthCheckers = append(healthCheckers, health.NamedChecker("mcp-tools",
 			func(ctx context.Context) error {
-				return fmt.Errorf("0 个 MCP server 可用（启动时 env 展开为空被剔除: %s）；修复: export BQ_TOOLS_BIN=<bianque-tools> 等引用变量后重启", dropped)
+				return ekiterrors.Newf("0 个 MCP server 可用（启动时 env 展开为空被剔除: %s）；修复: export BQ_TOOLS_BIN=<bianque-tools> 等引用变量后重启", dropped)
 			}))
 	}
 	health.RegisterHealthRoutes(h, health.WithCheckers(healthCheckers...))
@@ -282,7 +284,7 @@ func startMCPServerForm(cfg *conf.Config, app *bootstrap.App, log logx.Logger,
 		return nil, nil
 	}
 	if cfg.McpServer.Token == "" {
-		return nil, fmt.Errorf("mcp_server.enabled 但 token 为空（裸奔 MCP 拒绝启动；配置 mcp_server.token 或 BQ_MCP_SERVER_TOKEN）")
+		return nil, ekiterrors.New("mcp_server.enabled 但 token 为空（裸奔 MCP 拒绝启动；配置 mcp_server.token 或 BQ_MCP_SERVER_TOKEN）")
 	}
 	addr := cfg.McpServer.Addr
 	if addr == "" {
@@ -308,7 +310,7 @@ func startOpenAICompatForm(cfg *conf.Config, app *bootstrap.App, log logx.Logger
 		return nil, nil
 	}
 	if cfg.OpenAICompat.Token == "" {
-		return nil, fmt.Errorf("openai_compat.enabled 但 token 为空（裸奔 OpenAI 形态拒绝启动；配置 openai_compat.token 或 BQ_OPENAI_COMPAT_TOKEN）")
+		return nil, ekiterrors.New("openai_compat.enabled 但 token 为空（裸奔 OpenAI 形态拒绝启动；配置 openai_compat.token 或 BQ_OPENAI_COMPAT_TOKEN）")
 	}
 	addr := cfg.OpenAICompat.Addr
 	if addr == "" {
@@ -336,7 +338,7 @@ func startExtAPIForm(cfg *conf.Config, app *bootstrap.App, log logx.Logger,
 		return nil, nil
 	}
 	if cfg.ExtAPI.Token == "" {
-		return nil, fmt.Errorf("ext_api.enabled 但 token 为空（裸奔外部接入面拒绝启动；配置 ext_api.token 或 BQ_EXT_API_TOKEN）")
+		return nil, ekiterrors.New("ext_api.enabled 但 token 为空（裸奔外部接入面拒绝启动；配置 ext_api.token 或 BQ_EXT_API_TOKEN）")
 	}
 	addr := cfg.ExtAPI.Addr
 	if addr == "" {

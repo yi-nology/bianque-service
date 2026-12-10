@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/oekit/pkg/pathx"
 )
 
@@ -103,11 +105,11 @@ func Plan(ctx context.Context, opt Options) (*Result, error) {
 	// ── 1. 读模板 ──
 	template, err := os.ReadFile(opt.TemplatePath)
 	if err != nil {
-		return nil, fmt.Errorf("读配置模板 %s 失败: %w", opt.TemplatePath, err)
+		return nil, ekiterrors.Wrapf(err, "读配置模板 %s 失败", opt.TemplatePath)
 	}
 	envTemplate, err := os.ReadFile(opt.EnvTemplatePath)
 	if err != nil {
-		return nil, fmt.Errorf("读 .env 模板 %s 失败: %w", opt.EnvTemplatePath, err)
+		return nil, ekiterrors.Wrapf(err, "读 .env 模板 %s 失败", opt.EnvTemplatePath)
 	}
 
 	// ── 2. 密钥：外部优先，其次生成（复用在 .env 那步做）──
@@ -133,7 +135,7 @@ func Plan(ctx context.Context, opt Options) (*Result, error) {
 	if existing, err := os.ReadFile(envPath); err == nil {
 		env = ParseEnv(string(existing))
 	} else if !os.IsNotExist(err) {
-		return nil, fmt.Errorf("读既有 .env %s 失败: %w", envPath, err)
+		return nil, ekiterrors.Wrapf(err, "读既有 .env %s 失败", envPath)
 	}
 	// 模板里的键补进既有 .env（模板新增的键要能落进去），
 	// 但**不覆盖**既有值。
@@ -153,7 +155,7 @@ func Plan(ctx context.Context, opt Options) (*Result, error) {
 		}
 		gen, err := GenerateSecret(spec.Bytes)
 		if err != nil {
-			return nil, fmt.Errorf("生成 %s 失败: %w", spec.Key, err)
+			return nil, ekiterrors.Wrapf(err, "生成 %s 失败", spec.Key)
 		}
 		env.Set(spec.Key, gen)
 		res.Generated[spec.Key] = gen
@@ -173,7 +175,7 @@ func Plan(ctx context.Context, opt Options) (*Result, error) {
 		if values[spec.Name] == "" {
 			gen, err := GenerateSecret(spec.Bytes)
 			if err != nil {
-				return nil, fmt.Errorf("生成 %s 失败: %w", spec.Name, err)
+				return nil, ekiterrors.Wrapf(err, "生成 %s 失败", spec.Name)
 			}
 			values[spec.Name] = gen
 			res.Generated[spec.Name] = gen
@@ -184,7 +186,7 @@ func Plan(ctx context.Context, opt Options) (*Result, error) {
 	// ── 5. 渲染配置（占位符逐个校验）──
 	rendered, err := RenderPlaceholders(string(template), values)
 	if err != nil {
-		return nil, fmt.Errorf("渲染配置失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "渲染配置失败")
 	}
 	res.ConfigPath = filepath.Join(opt.Dir, "etc", "config-prod.yaml")
 	if opt.DryRun {
@@ -192,18 +194,18 @@ func Plan(ctx context.Context, opt Options) (*Result, error) {
 			fmt.Sprintf("[dry-run] 写配置 %s", res.ConfigPath),
 			fmt.Sprintf("[dry-run] 写 .env %s", envPath))
 		if missing := UnfilledPlaceholders(string(template), values); len(missing) > 0 {
-			return res, fmt.Errorf("仍有未填充占位符: %s", strings.Join(missing, ", "))
+			return res, ekiterrors.Newf("仍有未填充占位符: %s", strings.Join(missing, ", "))
 		}
 		return res, nil
 	}
 
 	// ── 6. 落盘（0600）──
 	if err := WriteFileSecure(res.ConfigPath, []byte(rendered)); err != nil {
-		return nil, fmt.Errorf("写配置失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "写配置失败")
 	}
 	res.Actions = append(res.Actions, "写配置 "+res.ConfigPath)
 	if err := WriteFileSecure(envPath, []byte(env.Render())); err != nil {
-		return nil, fmt.Errorf("写 .env 失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "写 .env 失败")
 	}
 	res.Actions = append(res.Actions, "写 .env "+envPath)
 
@@ -267,11 +269,11 @@ func WaitHealthy(ctx context.Context, baseURL string, timeout time.Duration) (*R
 		}
 		// 只降级、无硬失败：软依赖降级不自动恢复，立即回报（不等超时）。
 		if len(rep.Failed()) == 0 && len(rep.Degraded()) > 0 {
-			return last, fmt.Errorf("服务已就绪，但存在降级项（软依赖降级不自动恢复）: %s",
+			return last, ekiterrors.Newf("服务已就绪，但存在降级项（软依赖降级不自动恢复）: %s",
 				strings.Join(degradedNames(rep.Degraded()), "、"))
 		}
 		if time.Now().After(deadline) {
-			return last, fmt.Errorf("等待服务健康超时（%s）\n%s", timeout, rep.Render())
+			return last, ekiterrors.Newf("等待服务健康超时（%s）\n%s", timeout, rep.Render())
 		}
 		select {
 		case <-ctx.Done():

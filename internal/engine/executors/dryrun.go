@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/oagentkit/textx/textutil"
 	"github.com/yi-nology/goagent-kernel/eventbus"
 	"github.com/yi-nology/goagent-kernel/protocol"
@@ -20,7 +22,7 @@ type PublishFn func(typ, level string, payload map[string]any)
 // 真实写执行 Phase② 接 terminal-assistant MCP + server 端黑名单；token 已由调度器核销。
 func DryRun(ctx context.Context, plan *protocol.Report, publish PublishFn) (*protocol.Report, error) {
 	if plan == nil || plan.Recommendation == nil || len(plan.Recommendation.Steps) == 0 {
-		return nil, fmt.Errorf("dry-run: 方案为空或无执行步骤")
+		return nil, ekiterrors.New("dry-run: 方案为空或无执行步骤")
 	}
 	for i, step := range plan.Recommendation.Steps {
 		if publish != nil {

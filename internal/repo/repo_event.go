@@ -4,9 +4,10 @@ package repo
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"time"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"github.com/oekit/pkg/timex"
@@ -31,7 +32,7 @@ func MaxEventID(ctx context.Context, db *gorm.DB) (uint64, error) {
 	case uint64:
 		return v, nil
 	default:
-		return 0, fmt.Errorf("MaxEventID: 未知的 MAX(id) 类型 %T", max)
+		return 0, ekiterrors.Newf("MaxEventID: 未知的 MAX(id) 类型 %T", max)
 	}
 }
 
@@ -54,7 +55,7 @@ func MaxSessionEventID(ctx context.Context, db *gorm.DB, sessionID string) (uint
 	case uint64:
 		return v, nil
 	default:
-		return 0, fmt.Errorf("MaxSessionEventID: 未知的 MAX(id) 类型 %T", max)
+		return 0, ekiterrors.Newf("MaxSessionEventID: 未知的 MAX(id) 类型 %T", max)
 	}
 }
 
@@ -213,7 +214,7 @@ func LastEventAt(ctx context.Context, db *gorm.DB, sessionID string) (time.Time,
 	case []byte:
 		return ParseEventTime(string(v))
 	default:
-		return time.Time{}, fmt.Errorf("LastEventAt: 未知的 MAX(created_at) 类型 %T", last)
+		return time.Time{}, ekiterrors.Newf("LastEventAt: 未知的 MAX(created_at) 类型 %T", last)
 	}
 }
 
@@ -229,7 +230,7 @@ func ParseEventTime(s string) (time.Time, error) {
 	); ok {
 		return t, nil
 	}
-	return time.Time{}, fmt.Errorf("LastEventAt: 无法解析事件时间 %q", s)
+	return time.Time{}, ekiterrors.Newf("LastEventAt: 无法解析事件时间 %q", s)
 }
 
 // ListEventsBetween 节点事件区间读取（LoopForge 节点日志面）：id ∈ [start,end] 且

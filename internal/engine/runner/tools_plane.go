@@ -5,10 +5,11 @@ package runner
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/compose"
@@ -453,29 +454,29 @@ func toolName(t tool.BaseTool) string {
 // 只传只读工具名；server 被页面禁用或池不可达即报错，由调度器回落存量路径。
 func (r *Runner) InvokeTool(ctx context.Context, req RunRequest, server, name, argsJSON string) (string, error) {
 	if r.pool == nil {
-		return "", fmt.Errorf("MCP 池未装配")
+		return "", ekiterrors.New("MCP 池未装配")
 	}
 	if r.mcpDisabledGlobal()[server] {
-		return "", fmt.Errorf("MCP server %s 已被禁用", server)
+		return "", ekiterrors.Newf("MCP server %s 已被禁用", server)
 	}
 	// 本人可用面（批次六百二十六）：与全局停用同语义（编排面直调也受限——链 tool
 	// 节点不能绕过用户开关）。
 	if agents.AssetScopeFrom(ctx).MCPDisabled(server) {
-		return "", fmt.Errorf("MCP server %s 已被本人可用面关闭", server)
+		return "", ekiterrors.Newf("MCP server %s 已被本人可用面关闭", server)
 	}
 	// 集群变体解析（批次三百四十）：编排面直调与 LLM 面同一解析语义——巡检/链节点
 	// 在集群绑定会话里同样打到绑定集群的工具面。
 	server, ok := r.resolveClusterVariant(ctx, server, req.Cluster)
 	if !ok {
-		return "", fmt.Errorf("MCP server %s 的集群变体（@%s）已被禁用，不回退基础面", server, req.Cluster)
+		return "", ekiterrors.Newf("MCP server %s 的集群变体（@%s）已被禁用，不回退基础面", server, req.Cluster)
 	}
 	specs := []agentkitmcp.ToolSpec{{Server: server, Allow: []string{name}}}
 	res, err := r.pool.Tools(ctx, specs) // 池出口已含 errorAsObservation，不再二次包裹
 	if err != nil {
-		return "", fmt.Errorf("取工具 %s/%s 失败: %w", server, name, err)
+		return "", ekiterrors.Wrapf(err, "取工具 %s/%s 失败", server, name)
 	}
 	if ferr, ok := res.Failed[server]; ok {
-		return "", fmt.Errorf("取工具 %s/%s 失败: %w", server, name, ferr)
+		return "", ekiterrors.Wrapf(ferr, "取工具 %s/%s 失败", server, name)
 	}
 	var found tool.InvokableTool
 	for _, t := range res.Tools {
@@ -488,7 +489,7 @@ func (r *Runner) InvokeTool(ctx context.Context, req RunRequest, server, name, a
 		}
 	}
 	if found == nil {
-		return "", fmt.Errorf("工具不可用: %s/%s", server, name)
+		return "", ekiterrors.Newf("工具不可用: %s/%s", server, name)
 	}
 	hints := r.pool.Hints(server)
 	inner := withMCPMetrics(server, name, found) // 调用观测最内层（批次五十六 B）

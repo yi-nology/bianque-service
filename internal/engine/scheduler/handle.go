@@ -2,10 +2,10 @@ package scheduler
 
 import (
 	"context"
-	"fmt"
-	ekiterrors "github.com/oekit/pkg/errors"
 	"strings"
 	"time"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"gorm.io/gorm"
 
@@ -142,7 +142,7 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 	// queue-aware 判定兜住）——响亮收敛 failed，不静默空转烧路由/LLM。
 	input, qerr := repo.ConsumeSessionInputs(ctx, db, sess.SessionID)
 	if qerr != nil {
-		return s.finalize().FinalizeTaskError(ctx, db, sess, fmt.Errorf("队列消费失败: %w", qerr))
+		return s.finalize().FinalizeTaskError(ctx, db, sess, ekiterrors.Wrap(qerr, "队列消费失败"))
 	}
 	if strings.TrimSpace(input) == "" {
 		return s.finalize().FinalizeTaskError(ctx, db, sess, ekiterrors.New("空轮：认领会话无 admitted 输入（输入单源不变式破坏，请排查认领/收尾竞态）"))

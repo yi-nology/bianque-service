@@ -17,6 +17,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 )
 
 // ScanWrites 扫描 root 下的 internal/ 子树（root 内无 internal/ 时退化为整个 root）。
@@ -66,7 +68,7 @@ func ScanWrites(root, modelDir string) (*Scan, error) {
 		return a.Column < b.Column
 	})
 	if scan.Files == 0 {
-		return nil, fmt.Errorf("扫描面为空（%s 下 0 个非测试 .go 文件）——门禁最安静的失效形态就是「什么都没扫到然后说没问题」", dirs[0])
+		return nil, ekiterrors.Newf("扫描面为空（%s 下 0 个非测试 .go 文件）——门禁最安静的失效形态就是「什么都没扫到然后说没问题」", dirs[0])
 	}
 	return scan, nil
 }

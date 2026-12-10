@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"gopkg.in/yaml.v3"
 )
 
@@ -38,7 +40,7 @@ func NewRegistry() (*Registry, []error) {
 	for _, d := range builtin {
 		if vs := d.ct.Validate(nil, renderers); len(vs) > 0 {
 			for _, v := range vs {
-				errs = append(errs, fmt.Errorf("%s: %s", d.file, v))
+				errs = append(errs, ekiterrors.Newf("%s: %s", d.file, v))
 			}
 			continue
 		}
@@ -73,7 +75,7 @@ func parseDir(fsys fs.FS) ([]loadedDef, []error) {
 		}
 		var ct CredentialType
 		if err := yaml.Unmarshal(raw, &ct); err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", e.Name(), err))
+			errs = append(errs, ekiterrors.Wrapf(err, "%s", e.Name()))
 			continue
 		}
 		defs = append(defs, loadedDef{ct: &ct, file: e.Name()})
@@ -100,7 +102,7 @@ func parseSubDir(root fs.FS, dir string) ([]loadedDef, []error) {
 		}
 		var ct CredentialType
 		if err := yaml.Unmarshal(raw, &ct); err != nil {
-			errs = append(errs, fmt.Errorf("%s/%s: %w", dir, e.Name(), err))
+			errs = append(errs, ekiterrors.Wrapf(err, "%s/%s", dir, e.Name()))
 			continue
 		}
 		defs = append(defs, loadedDef{ct: &ct, file: dir + "/" + e.Name()})
@@ -208,7 +210,7 @@ func NewRegistryFrom(fsys fs.FS) (*Registry, []error) {
 	for _, d := range defs {
 		if vs := d.ct.Validate(names, renderers); len(vs) > 0 {
 			for _, v := range vs {
-				errs = append(errs, fmt.Errorf("%s: %s", d.file, v))
+				errs = append(errs, ekiterrors.Newf("%s: %s", d.file, v))
 			}
 			continue
 		}

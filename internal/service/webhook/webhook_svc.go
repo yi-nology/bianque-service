@@ -384,7 +384,7 @@ func sourceOf(row *model.WebhookSource) (*eventsrc.Source, error) {
 	if strings.TrimSpace(row.Filters) != "" {
 		fs, err := eventsrc.ParseFilters(row.Filters)
 		if err != nil {
-			return nil, fmt.Errorf("事件源 %s 的 filters 非法: %w", row.Name, err)
+			return nil, ekiterrors.Wrapf(err, "事件源 %s 的 filters 非法", row.Name)
 		}
 		filters = fs
 	}

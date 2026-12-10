@@ -33,6 +33,8 @@ import (
 	"os"
 	"path/filepath"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	harness "github.com/yi-nology/goagent-kernel/archcheck"
 )
 
@@ -55,7 +57,7 @@ func repoRoot() (string, error) {
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return "", fmt.Errorf("未找到 go.mod（请在仓库内运行）")
+			return "", ekiterrors.New("未找到 go.mod（请在仓库内运行）")
 		}
 		dir = parent
 	}

@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net"
 	"syscall"
 	"testing"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
@@ -56,10 +57,10 @@ func TestGraphTransientErrMCPProtocolLayer(t *testing.T) {
 		want bool
 	}{
 		{"连不上（dial refused）", dialRefused(), true},
-		{"连不上（包着 syscall）", fmt.Errorf("工具执行失败: %w", syscall.ECONNRESET), true},
-		{"超时（context deadline）", fmt.Errorf("工具执行失败: %w", context.DeadlineExceeded), true},
-		{"工具不存在（JSON-RPC 哨兵）", fmt.Errorf("call: %w", mcpsdk.ErrMethodNotFound), false},
-		{"参数错（JSON-RPC 哨兵）", fmt.Errorf("call: %w", mcpsdk.ErrInvalidParams), false},
+		{"连不上（包着 syscall）", ekiterrors.Wrapf(syscall.ECONNRESET, "工具执行失败"), true},
+		{"超时（context deadline）", ekiterrors.Wrapf(context.DeadlineExceeded, "工具执行失败"), true},
+		{"工具不存在（JSON-RPC 哨兵）", ekiterrors.Wrapf(mcpsdk.ErrMethodNotFound, "call"), false},
+		{"参数错（JSON-RPC 哨兵）", ekiterrors.Wrapf(mcpsdk.ErrInvalidParams, "call"), false},
 		{"普通错误（判不出）", errors.New("boom"), false},
 	}
 	for _, c := range cases {
@@ -143,7 +144,7 @@ func TestGraphNodeDoesNotRetryPermanent(t *testing.T) {
 		nst *contract.ChainRunState, node *agents.GraphNode, arts []protocol.Report, vars *graphVars, wave int, hasFailEdge bool) graphNodeOutcome {
 		calls++
 		// 真实形态：工具不存在（JSON-RPC 哨兵）⇒ 永久。
-		return graphNodeOutcome{nodeID: node.ID, status: "failed", err: fmt.Errorf("call: %w", mcpsdk.ErrMethodNotFound)}
+		return graphNodeOutcome{nodeID: node.ID, status: "failed", err: ekiterrors.Wrapf(mcpsdk.ErrMethodNotFound, "call")}
 	}
 	node := g.Nodes[0]
 	node.Retry = &agents.GraphRetry{MaxAttempts: 3}

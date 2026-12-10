@@ -27,6 +27,8 @@ import (
 	"strconv"
 	"strings"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"gopkg.in/yaml.v3"
 )
 
@@ -409,12 +411,12 @@ func ParseChainDefYAML(data []byte) (*ChainDef, error) {
 		Version int `yaml:"version"`
 	}
 	if err := yaml.Unmarshal(data, &probe); err != nil {
-		return nil, fmt.Errorf("spec YAML 解析: %w", err)
+		return nil, ekiterrors.Wrap(err, "spec YAML 解析")
 	}
 	if probe.Version >= GraphVersion {
 		var g GraphDef
 		if err := yaml.Unmarshal(data, &g); err != nil {
-			return nil, fmt.Errorf("图模型 spec YAML 解析: %w", err)
+			return nil, ekiterrors.Wrap(err, "图模型 spec YAML 解析")
 		}
 		if g.Version < GraphVersion {
 			g.Version = probe.Version
@@ -433,7 +435,7 @@ func ParseChainDefYAML(data []byte) (*ChainDef, error) {
 	}
 	var def ChainDef
 	if err := yaml.Unmarshal(data, &def); err != nil {
-		return nil, fmt.Errorf("spec YAML 解析: %w", err)
+		return nil, ekiterrors.Wrap(err, "spec YAML 解析")
 	}
 	return &def, nil
 }

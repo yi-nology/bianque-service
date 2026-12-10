@@ -39,10 +39,10 @@ package runner
 
 import (
 	"context"
-	"fmt"
-	ekiterrors "github.com/oekit/pkg/errors"
 	"sync/atomic"
 	"time"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/yi-nology/goagent-kernel/scheduling"
 
@@ -334,6 +334,6 @@ func (r *Runner) SpawnCapacityStats() SpawnCapacityStats {
 // spawnCapacityDeniedError 容量满的拒绝错误文本（**必须自带成因与处置**——
 // 「明确拒绝」的价值全在文本里：只说「失败」等于把判断甩给用户）。
 func spawnCapacityDeniedError(limit int, mode string) error {
-	return fmt.Errorf("spawn 容量已满（全局上限 %d 路并发子任务，当前档位=%s）——本次派工被拒，"+
+	return ekiterrors.Newf("spawn 容量已满（全局上限 %d 路并发子任务，当前档位=%s）——本次派工被拒，"+
 		"未占用任何名额；处置：稍后重试，或减少同批并发请求", limit, mode)
 }

@@ -12,8 +12,9 @@ package tools
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"time"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/components/tool/utils"
@@ -54,18 +55,18 @@ type sandboxExecResult struct {
 // NewSandboxExec 构造 sandbox_exec（沙箱未启用时拒绝构造——装配面据此不注册）。
 func NewSandboxExec(svc *hostsandbox.Svc) (tool.InvokableTool, error) {
 	if svc == nil || !svc.Enabled() {
-		return nil, fmt.Errorf("sandbox_exec: 沙箱未启用（sandbox.enabled=false）")
+		return nil, ekiterrors.New("sandbox_exec: 沙箱未启用（sandbox.enabled=false）")
 	}
 	return utils.InferTool("sandbox_exec",
 		"在隔离沙箱内执行本地命令（argv，不经 shell；工作目录/依赖跨调用延续）。只能操作沙箱环境，不能访问真机/集群——远端操作请用既有远端工具并走审批。",
 		func(ctx context.Context, in SandboxExecArgs) (string, error) {
 			if len(in.Args) == 0 {
-				return "", fmt.Errorf("sandbox_exec: args 为空（需要完整 argv）")
+				return "", ekiterrors.New("sandbox_exec: args 为空（需要完整 argv）")
 			}
 			// 会话身份只从请求侧 ctx 取（模型改不了归属，同 memory_search 纪律）。
 			sid := mcpclient.StringFromCtx(ctx, mcpclient.MetaSessionID)
 			if sid == "" {
-				return "", fmt.Errorf("sandbox_exec: 无会话上下文（本工具只在会话内可用）")
+				return "", ekiterrors.New("sandbox_exec: 无会话上下文（本工具只在会话内可用）")
 			}
 			limit := sandboxExecDefaultTimeout
 			if in.TimeoutSeconds > 0 {
@@ -80,7 +81,7 @@ func NewSandboxExec(svc *hostsandbox.Svc) (tool.InvokableTool, error) {
 			defer cancel()
 			sess, err := svc.Ensure(callCtx, sid)
 			if err != nil {
-				return "", fmt.Errorf("sandbox_exec: %w", err)
+				return "", ekiterrors.Wrap(err, "sandbox_exec")
 			}
 			res, err := sess.Exec(callCtx, containerbackend.SessionCall{
 				Args:    in.Args,
@@ -88,7 +89,7 @@ func NewSandboxExec(svc *hostsandbox.Svc) (tool.InvokableTool, error) {
 				Budget:  sandbox.Budget{WallClock: limit},
 			})
 			if err != nil {
-				return "", fmt.Errorf("sandbox_exec: %w", err)
+				return "", ekiterrors.Wrap(err, "sandbox_exec")
 			}
 			out, merr := json.Marshal(sandboxExecResult{
 				SessionID: sid,
@@ -100,7 +101,7 @@ func NewSandboxExec(svc *hostsandbox.Svc) (tool.InvokableTool, error) {
 				Detail:    res.Detail,
 			})
 			if merr != nil {
-				return "", fmt.Errorf("sandbox_exec: 结果序列化失败: %w", merr)
+				return "", ekiterrors.Wrap(merr, "sandbox_exec: 结果序列化失败")
 			}
 			return string(out), nil
 		})

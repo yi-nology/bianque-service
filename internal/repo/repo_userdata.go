@@ -24,6 +24,8 @@ import (
 	"fmt"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -84,7 +86,7 @@ func EraseUserData(ctx context.Context, db *gorm.DB, username string) (EraseRepo
 	// 不进回执（与历史口径一致）。
 	if err := db.WithContext(ctx).Model(&model.InviteCode{}).
 		Where("used_by = ?", username).Update("used_by", "").Error; err != nil {
-		return nil, "", fmt.Errorf("erase invite used_by: %w", err)
+		return nil, "", ekiterrors.Wrap(err, "erase invite used_by")
 	}
 	return EraseReport(rep), alias, nil
 }

@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/oagentkit/guardx/logredact"
 	"github.com/oagentkit/textx/textutil"
@@ -66,7 +68,7 @@ const spillKeepNewest = 32
 
 func (t budgetTool) spill(content string) (path, name string, err error) {
 	if t.spillDir == "" {
-		return "", "", fmt.Errorf("spill dir 未配置")
+		return "", "", ekiterrors.New("spill dir 未配置")
 	}
 	if err := os.MkdirAll(t.spillDir, 0o700); err != nil {
 		return "", "", err

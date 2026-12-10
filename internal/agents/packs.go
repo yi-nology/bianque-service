@@ -9,11 +9,12 @@ package agents
 
 import (
 	"errors"
-	"fmt"
 	"io/fs"
 	"path"
 	"regexp"
 	"strings"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"gopkg.in/yaml.v3"
 
@@ -61,7 +62,7 @@ func registerRouteKeyword(kwOwner map[string]kwFirst, kw, pack, prio string, dgs
 		return nil
 	}
 	if first.prio == prio {
-		return fmt.Errorf("关键词/症状 %q 在 %s 与 %s 同优先级 %s 重复（真歧义，校验失败）", kw, first.pack, pack, prio)
+		return ekiterrors.Newf("关键词/症状 %q 在 %s 与 %s 同优先级 %s 重复（真歧义，校验失败）", kw, first.pack, pack, prio)
 	}
 	dgs.warn(DiagRouteKeywordCrossLayer, pack, "关键词/症状 %q 跨层重复（%s@%s 与 %s@%s），高优先级胜出", kw, first.pack, first.prio, pack, prio)
 	return nil
@@ -75,7 +76,7 @@ func readSharedOptional(fsys fs.FS, rel string) (string, error) {
 		if errors.Is(err, fs.ErrNotExist) {
 			return "", nil
 		}
-		return "", fmt.Errorf("读取 %s: %w", rel, err)
+		return "", ekiterrors.Wrapf(err, "读取 %s", rel)
 	}
 	return string(raw), nil
 }
@@ -92,7 +93,7 @@ func loadHardRules(fsys fs.FS) ([]HardRule, error) {
 		HardRules []HardRule `yaml:"hard_rules"`
 	}
 	if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
-		return nil, fmt.Errorf("_shared/hard_rules.yaml 解析: %w", err)
+		return nil, ekiterrors.Wrap(err, "_shared/hard_rules.yaml 解析")
 	}
 	return doc.HardRules, nil
 }

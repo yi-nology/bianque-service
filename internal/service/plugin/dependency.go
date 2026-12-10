@@ -47,6 +47,8 @@ import (
 	"sort"
 	"strings"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"gopkg.in/yaml.v3"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
@@ -124,7 +126,7 @@ type packHead struct {
 func readPackHead(packDir string) (*packHead, error) {
 	raw, err := os.ReadFile(filepath.Join(packDir, "pack.yaml"))
 	if err != nil {
-		return nil, fmt.Errorf("读取 pack.yaml: %w", err)
+		return nil, ekiterrors.Wrap(err, "读取 pack.yaml")
 	}
 	var mf struct {
 		Name       string               `yaml:"name"`
@@ -133,7 +135,7 @@ func readPackHead(packDir string) (*packHead, error) {
 		Provides   *agents.PackProvides `yaml:"provides"`
 	}
 	if err := yaml.Unmarshal(raw, &mf); err != nil {
-		return nil, fmt.Errorf("pack.yaml 解析: %w", err)
+		return nil, ekiterrors.Wrap(err, "pack.yaml 解析")
 	}
 	return &packHead{Name: mf.Name, APIVersion: mf.APIVersion,
 		DependsOn: mf.DependsOn, Provides: mf.Provides}, nil

@@ -415,7 +415,7 @@ func (s *AlertSvc) claim(ctx context.Context, in AlertInput) (*model.Alert, bool
 	var prev model.Alert
 	if qerr := s.db.WithContext(ctx).Where("fingerprint=? AND starts_at=?", in.Fingerprint, in.StartsAt).
 		Order("id desc").First(&prev).Error; qerr != nil {
-		return nil, false, fmt.Errorf("告警落库失败: %w", qerr)
+		return nil, false, ekiterrors.Wrap(qerr, "告警落库失败")
 	}
 	return s.resolveLoser(ctx, &prev)
 }
@@ -682,7 +682,7 @@ func (s *AlertSvc) pushCallback(ctx context.Context, row *model.Alert) {
 				Update("notified_at", now).Error
 			return
 		}
-		err = fmt.Errorf("回推响应 %d", resp.StatusCode)
+		err = ekiterrors.Newf("回推响应 %d", resp.StatusCode)
 	}
 	s.warnf("告警回推失败 fingerprint=%s session=%s: %v", row.Fingerprint, row.SessionID, err)
 }

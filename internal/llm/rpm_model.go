@@ -9,8 +9,9 @@ package llm
 
 import (
 	"context"
-	"fmt"
 	"time"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/oekit/concurrency/ratelimit"
 
@@ -54,7 +55,7 @@ var _ einomodel.ToolCallingChatModel = (*RPMModel)(nil)
 func (m *RPMModel) Generate(ctx context.Context, input []*schema.Message, opts ...einomodel.Option) (*schema.Message, error) {
 	lim := m.store.inner.Get(m.name)
 	if err := lim.Wait(ctx); err != nil {
-		return nil, fmt.Errorf("rpm wait %s: %w", m.name, err)
+		return nil, ekiterrors.Wrapf(err, "rpm wait %s", m.name)
 	}
 	return m.inner.Generate(ctx, input, opts...)
 }
@@ -63,7 +64,7 @@ func (m *RPMModel) Generate(ctx context.Context, input []*schema.Message, opts .
 func (m *RPMModel) Stream(ctx context.Context, input []*schema.Message, opts ...einomodel.Option) (*schema.StreamReader[*schema.Message], error) {
 	lim := m.store.inner.Get(m.name)
 	if err := lim.Wait(ctx); err != nil {
-		return nil, fmt.Errorf("rpm wait %s: %w", m.name, err)
+		return nil, ekiterrors.Wrapf(err, "rpm wait %s", m.name)
 	}
 	return m.inner.Stream(ctx, input, opts...)
 }

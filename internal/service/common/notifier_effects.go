@@ -14,7 +14,8 @@ package common
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/effects"
 	"git.enjoye.top/enjoydream/bianque/internal/logging"
@@ -96,10 +97,10 @@ func (n *Notifier) PushHandler() effects.Handler {
 	return func(ctx context.Context, e effects.Effect) error {
 		var p pushPayload
 		if err := json.Unmarshal([]byte(e.Payload), &p); err != nil {
-			return fmt.Errorf("push 载荷解析失败: %w", err)
+			return ekiterrors.Wrap(err, "push 载荷解析失败")
 		}
 		if p.Markdown == "" {
-			return fmt.Errorf("push 载荷为空（key=%s）", e.Key)
+			return ekiterrors.Newf("push 载荷为空（key=%s）", e.Key)
 		}
 		return n.Deliver(p.Markdown, p.Text)
 	}

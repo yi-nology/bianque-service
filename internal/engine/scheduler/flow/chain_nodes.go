@@ -9,9 +9,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"maps"
 	"strings"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/executors"
@@ -64,7 +66,7 @@ func (e *Engine) runAgentNode(ctx context.Context, sess *model.Session, topID *u
 	e.pubChainNode(sess, st, path, "agent", "running", pubExtra)
 	_, rep, err := e.RunAgentStep(ctx, sess, topID, st.NextSeq(), st.ChainSlug, node.Agent, "readonly", instruction, 2, arts, contract.WithPinnedSkills(pinned))
 	if err != nil || rep == nil {
-		dr := rpt.DegradedReport(node.Agent, fmt.Errorf("%s: %v", degradedWhy, err))
+		dr := rpt.DegradedReport(node.Agent, ekiterrors.Newf("%s: %v", degradedWhy, err))
 		st.Append(&dr)
 		e.pubChainNode(sess, st, path, "agent", "failed", nil)
 		metrics.ObserveChainNode("agent", "degraded")
@@ -146,11 +148,11 @@ func (e *Engine) runExecuteNode(ctx context.Context, sess *model.Session, topID 
 	st *contract.ChainRunState, node agents.ChainStep, path string) (bool, error) {
 	step, createErr, startErr := e.startChainStep(ctx, sess, topID, st.NextSeq(), st.ChainSlug, "execute")
 	if createErr != nil {
-		return false, fmt.Errorf("execute 节点建行失败: %w", createErr)
+		return false, ekiterrors.Wrap(createErr, "execute 节点建行失败")
 	}
 	stepID := step.ID
 	if startErr != nil {
-		return false, fmt.Errorf("execute 节点启动失败: %w", startErr)
+		return false, ekiterrors.Wrap(startErr, "execute 节点启动失败")
 	}
 	block := func(reason string) {
 		_, _ = repo.SetStepError(ctx, e.c.Deps().DB, stepID, reason)
@@ -160,7 +162,7 @@ func (e *Engine) runExecuteNode(ctx context.Context, sess *model.Session, topID 
 		e.pubChainNode(sess, st, path, "execute", "blocked", nil)
 		e.c.Publisher().StepFinished(sess.SessionID, sess.CaseID, stepID, st.ChainSlug, stepSkipped)
 		metrics.ObserveChainNode("execute", "blocked")
-		dr := rpt.DegradedReport(st.ChainSlug, fmt.Errorf("预置处置被拦: %s", reason))
+		dr := rpt.DegradedReport(st.ChainSlug, ekiterrors.Newf("预置处置被拦: %s", reason))
 		st.Append(&dr)
 	}
 	// 总闸：平台不开闸，模板写了也不跑（观测有损原则——降级留痕，链继续）。

@@ -10,9 +10,10 @@
 package repolayout
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 )
 
 // MainGo 定位 CLI 入口（一级子命令注册处）。候选序：仓根 main.go → cmd/bianque/main.go。
@@ -34,5 +35,5 @@ func choose(root string, candidates ...string) (string, error) {
 			return p, nil
 		}
 	}
-	return "", fmt.Errorf("在 %s 下找不到入口文件（尝试过：%v）", root, candidates)
+	return "", ekiterrors.Newf("在 %s 下找不到入口文件（尝试过：%v）", root, candidates)
 }

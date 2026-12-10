@@ -13,10 +13,11 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/oekit/gormx/tenant"
 	"gorm.io/gorm"
@@ -84,7 +85,7 @@ func EncodeRequirementCursor(c RequirementCursor) string {
 func DecodeRequirementCursor(s string) (RequirementCursor, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(s)
 	if err != nil {
-		return RequirementCursor{}, fmt.Errorf("cursor not valid base64url: %w", err)
+		return RequirementCursor{}, ekiterrors.Wrap(err, "cursor not valid base64url")
 	}
 	parts := strings.SplitN(string(raw), "|", 2)
 	if len(parts) != 2 {
@@ -92,11 +93,11 @@ func DecodeRequirementCursor(s string) (RequirementCursor, error) {
 	}
 	ts, err := time.Parse(time.RFC3339Nano, parts[0])
 	if err != nil {
-		return RequirementCursor{}, fmt.Errorf("cursor timestamp unparseable: %w", err)
+		return RequirementCursor{}, ekiterrors.Wrap(err, "cursor timestamp unparseable")
 	}
 	id, err := strconv.ParseUint(parts[1], 10, 64)
 	if err != nil {
-		return RequirementCursor{}, fmt.Errorf("cursor id segment not numeric: %w", err)
+		return RequirementCursor{}, ekiterrors.Wrap(err, "cursor id segment not numeric")
 	}
 	return RequirementCursor{UpdatedAt: ts, ID: id}, nil
 }

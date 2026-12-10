@@ -5,13 +5,13 @@ package finalize
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/publish"
-	ekiterrors "github.com/oekit/pkg/errors"
 	"maps"
 	"strings"
 	"time"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/publish"
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"gorm.io/gorm"
 
@@ -259,7 +259,7 @@ func (f *Finalizer) FinalizeTaskSuccess(ctx context.Context, db *gorm.DB, sess *
 				map[string]any{"status": got.Status, "raced": true})
 			return got.Status, nil
 		}
-		return "", fmt.Errorf("收尾窗口内会话状态已被他路收敛且回读失败: %s", sess.SessionID)
+		return "", ekiterrors.Newf("收尾窗口内会话状态已被他路收敛且回读失败: %s", sess.SessionID)
 	}
 	// succeeded 已落库，接管信号仍可能恰在终态写与本检查之间落地：仍有 admitted 条目
 	// 才迁移回 created 续跑（避免「成功 + 待消费注入」僵尸）；队列空 = 接管条目已被
@@ -492,7 +492,7 @@ func (f *Finalizer) FinalizeTimedOut(ctx context.Context, db *gorm.DB, sess *mod
 				map[string]any{"status": got.Status, "raced": true})
 			return got.Status, nil
 		}
-		return "", fmt.Errorf("超时收尾窗口内会话状态已被他路收敛且回读失败: %s", sess.SessionID)
+		return "", ekiterrors.Newf("超时收尾窗口内会话状态已被他路收敛且回读失败: %s", sess.SessionID)
 	}
 	// 超时即排队明示结算（P1-1/P1-2 同语义：不悬挂）。
 	f.Queue().AbandonQueue(ctx, db, sess, repo.InputReasonSessionFailed)

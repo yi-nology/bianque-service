@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"git.enjoye.top/enjoydream/bianque/internal/dialect"
 	model "git.enjoye.top/enjoydream/bianque/internal/model"
 	"gorm.io/gorm"
@@ -41,10 +43,10 @@ func NewStore(db *gorm.DB, key *MasterKey, reg *Registry) *Store {
 func (s *Store) Create(ctx context.Context, typ, name string, fields map[string]string, labels []string, scope, teamID, creator string) (*model.Credential, error) {
 	t, ok := s.reg.Get(typ)
 	if !ok {
-		return nil, fmt.Errorf("未知凭证类型 %q: %w", typ, ErrInvalid)
+		return nil, ekiterrors.Wrapf(ErrInvalid, "未知凭证类型 %q", typ)
 	}
 	if !NameRe.MatchString(name) {
-		return nil, fmt.Errorf("实例名 %q 非法（%s）: %w", name, NameRe.String(), ErrInvalid)
+		return nil, ekiterrors.Wrapf(ErrInvalid, "实例名 %q 非法（%s）", name, NameRe.String())
 	}
 	if err := s.checkFields(ctx, t, fields); err != nil {
 		return nil, fmt.Errorf("%w: %s", ErrInvalid, err)
@@ -81,7 +83,7 @@ func (s *Store) Update(ctx context.Context, name string, fields map[string]strin
 	}
 	t, ok := s.reg.Get(row.Type)
 	if !ok {
-		return nil, fmt.Errorf("凭证 %s 的类型 %q 未注册", name, row.Type)
+		return nil, ekiterrors.Newf("凭证 %s 的类型 %q 未注册", name, row.Type)
 	}
 	merged, err := s.DecryptFields(ctx, row)
 	if err != nil {
@@ -289,7 +291,7 @@ func (s *Store) MigrateLegacyCiphertexts(ctx context.Context) (int, error) {
 		migrated++
 	}
 	if len(failed) > 0 {
-		return migrated, fmt.Errorf("旧密文迁移失败 %d 条：%s", len(failed), strings.Join(failed, "；"))
+		return migrated, ekiterrors.Newf("旧密文迁移失败 %d 条：%s", len(failed), strings.Join(failed, "；"))
 	}
 	return migrated, nil
 }
@@ -333,7 +335,7 @@ func (s *Store) MigrateLegacySettings(ctx context.Context) (int, error) {
 		migrated++
 	}
 	if len(failed) > 0 {
-		return migrated, fmt.Errorf("设定行旧密文迁移失败 %d 条：%s", len(failed), strings.Join(failed, "；"))
+		return migrated, ekiterrors.Newf("设定行旧密文迁移失败 %d 条：%s", len(failed), strings.Join(failed, "；"))
 	}
 	return migrated, nil
 }
@@ -369,11 +371,11 @@ func (s *Store) UpdateTestResult(ctx context.Context, name string, at *time.Time
 func (s *Store) DecryptFields(ctx context.Context, row *model.Credential) (map[string]string, error) {
 	pt, err := s.key.Open(row.Name, row.Type, row.PayloadEnc)
 	if err != nil {
-		return nil, fmt.Errorf("凭证 %s 解密失败: %w", row.Name, err)
+		return nil, ekiterrors.Wrapf(err, "凭证 %s 解密失败", row.Name)
 	}
 	fields := map[string]string{}
 	if err := json.Unmarshal(pt, &fields); err != nil {
-		return nil, fmt.Errorf("凭证 %s 明文结构非法: %w", row.Name, err)
+		return nil, ekiterrors.Wrapf(err, "凭证 %s 明文结构非法", row.Name)
 	}
 	return fields, nil
 }
@@ -411,13 +413,13 @@ func (s *Store) checkFields(ctx context.Context, t *CredentialType, fields map[s
 	}
 	for k := range fields {
 		if _, ok := declared[k]; !ok {
-			return fmt.Errorf("字段 %q 不在类型 %s 声明中", k, t.Metadata.Name)
+			return ekiterrors.Newf("字段 %q 不在类型 %s 声明中", k, t.Metadata.Name)
 		}
 	}
 	for _, f := range t.Spec.Fields {
 		v := strings.TrimSpace(fields[f.Name])
 		if f.Required && v == "" {
-			return fmt.Errorf("字段 %s 必填", f.Name)
+			return ekiterrors.Newf("字段 %s 必填", f.Name)
 		}
 		if v == "" {
 			continue
@@ -425,16 +427,16 @@ func (s *Store) checkFields(ctx context.Context, t *CredentialType, fields map[s
 		switch f.Kind {
 		case "int":
 			if _, err := strconv.Atoi(v); err != nil {
-				return fmt.Errorf("字段 %s 须为整数", f.Name)
+				return ekiterrors.Newf("字段 %s 须为整数", f.Name)
 			}
 		case "enum":
 			ok := slices.Contains(f.Options, v)
 			if !ok {
-				return fmt.Errorf("字段 %s 取值 %q 不在枚举内", f.Name, v)
+				return ekiterrors.Newf("字段 %s 取值 %q 不在枚举内", f.Name, v)
 			}
 		case "credential_ref":
 			if _, err := s.Get(ctx, v); err != nil {
-				return fmt.Errorf("字段 %s 引用的实例 %q 不存在", f.Name, v)
+				return ekiterrors.Newf("字段 %s 引用的实例 %q 不存在", f.Name, v)
 			}
 		}
 	}

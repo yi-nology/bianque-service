@@ -31,6 +31,8 @@ import (
 	"sync"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/oagentkit/runtime/procx"
 )
 
@@ -110,14 +112,14 @@ func Run(clientIn io.Reader, clientOut io.Writer, command string, args, passEnv 
 	cmd.Env = procx.ChildEnv(passEnv)
 	childIn, err := cmd.StdinPipe()
 	if err != nil {
-		return fmt.Errorf("接子进程 stdin 失败: %w", err)
+		return ekiterrors.Wrap(err, "接子进程 stdin 失败")
 	}
 	childOut, err := cmd.StdoutPipe()
 	if err != nil {
-		return fmt.Errorf("接子进程 stdout 失败: %w", err)
+		return ekiterrors.Wrap(err, "接子进程 stdout 失败")
 	}
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("启动真实 MCP server 失败: %w", err)
+		return ekiterrors.Wrap(err, "启动真实 MCP server 失败")
 	}
 
 	// 两个写入方（本地应答 + 子进程回包）共用一路输出，串行化到整行。
@@ -153,7 +155,7 @@ func Run(clientIn io.Reader, clientOut io.Writer, command string, args, passEnv 
 		case cerr := <-childDone:
 			_ = cmd.Wait()
 			if cerr != nil {
-				return fmt.Errorf("真实 MCP server stdout 读取失败: %w", cerr)
+				return ekiterrors.Wrap(cerr, "真实 MCP server stdout 读取失败")
 			}
 			return errors.New("真实 MCP server 已退出")
 		default:
@@ -171,23 +173,23 @@ func Run(clientIn io.Reader, clientOut io.Writer, command string, args, passEnv 
 		case head.Method == "initialize":
 			// 本地应答握手：桥不实现 initialize，但客户端必须先握手才肯发后续请求。
 			if werr := writeClient(localResult(head.ID, initializeResult())); werr != nil {
-				return fmt.Errorf("回写 initialize 应答失败: %w", werr)
+				return ekiterrors.Wrap(werr, "回写 initialize 应答失败")
 			}
 		case head.Method == "ping":
 			// 现代协议下 ping 是 no-op；本地应答避免桥侧 method not found。
 			if werr := writeClient(localResult(head.ID, map[string]any{})); werr != nil {
-				return fmt.Errorf("回写 ping 应答失败: %w", werr)
+				return ekiterrors.Wrap(werr, "回写 ping 应答失败")
 			}
 		case strings.HasPrefix(head.Method, "notifications/"):
 			// initialized 等通知：桥只认 stateless 请求，通知既不转发也不应答。
 		default:
 			if _, werr := childIn.Write(append(line, '\n')); werr != nil {
-				return fmt.Errorf("转发到真实 MCP server 失败: %w", werr)
+				return ekiterrors.Wrap(werr, "转发到真实 MCP server 失败")
 			}
 		}
 	}
 	if serr := sc.Err(); serr != nil {
-		return fmt.Errorf("读客户端 stdin 失败: %w", serr)
+		return ekiterrors.Wrap(serr, "读客户端 stdin 失败")
 	}
 
 	// 客户端关闭 stdin（平台在回收连接）：让桥随 EOF 退出，超时强杀。

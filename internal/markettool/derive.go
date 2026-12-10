@@ -17,6 +17,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"gopkg.in/yaml.v3"
 )
 
@@ -43,11 +45,11 @@ func skillFrontmatter(p string) (string, error) {
 	}
 	s := strings.TrimPrefix(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\ufeff")
 	if !strings.HasPrefix(s, "---\n") {
-		return "", fmt.Errorf("%s 缺 frontmatter 起始围栏", p)
+		return "", ekiterrors.Newf("%s 缺 frontmatter 起始围栏", p)
 	}
 	end := strings.Index(s[4:], "\n---")
 	if end < 0 {
-		return "", fmt.Errorf("%s 缺 frontmatter 结束围栏", p)
+		return "", ekiterrors.Newf("%s 缺 frontmatter 结束围栏", p)
 	}
 	return s[4 : 4+end], nil
 }
@@ -76,7 +78,7 @@ func copyInto(src, dst string) error {
 func deriveExpertPack(packDir, expert, srcURL string) (string, string, func(), error) {
 	srcExpert := filepath.Join(packDir, expert)
 	if _, err := os.Stat(filepath.Join(srcExpert, "agent.yaml")); err != nil {
-		return "", "", nil, fmt.Errorf("包 %s 内无专家 %q（缺 agent.yaml）", filepath.Base(packDir), expert)
+		return "", "", nil, ekiterrors.Newf("包 %s 内无专家 %q（缺 agent.yaml）", filepath.Base(packDir), expert)
 	}
 	packName, packVersion, _, err := readPackMeta(packDir)
 	if err != nil {
@@ -109,7 +111,7 @@ func deriveExpertPack(packDir, expert, srcURL string) (string, string, func(), e
 		return boom(err)
 	}
 	if err := yaml.Unmarshal(araw, &agent); err != nil {
-		return boom(fmt.Errorf("%s/agent.yaml 解析: %w", srcExpert, err))
+		return boom(ekiterrors.Wrapf(err, "%s/agent.yaml 解析", srcExpert))
 	}
 
 	// ② 技能闭包：必须在本包（跨包引用无法携带——hub validator 硬规则 11 拦，
@@ -122,7 +124,7 @@ func deriveExpertPack(packDir, expert, srcURL string) (string, string, func(), e
 		}
 		sdir := filepath.Join(packDir, "skills", s)
 		if _, err := os.Stat(filepath.Join(sdir, "SKILL.md")); err != nil {
-			return boom(fmt.Errorf("专家 %s 引用技能 %q 不在包 %s 内——专家级安装无法携带（跨包技能引用请整包安装）", expert, s, packName))
+			return boom(ekiterrors.Newf("专家 %s 引用技能 %q 不在包 %s 内——专家级安装无法携带（跨包技能引用请整包安装）", expert, s, packName))
 		}
 		if err := copyTree(sdir, filepath.Join(tmp, "skills", s)); err != nil {
 			return boom(err)
@@ -142,7 +144,7 @@ func deriveExpertPack(packDir, expert, srcURL string) (string, string, func(), e
 				ProvidesChanges []string `yaml:"provides_changes"`
 			}
 			if err := yaml.Unmarshal([]byte(front), &sf); err != nil {
-				return boom(fmt.Errorf("技能 %s frontmatter 解析: %w", s, err))
+				return boom(ekiterrors.Wrapf(err, "技能 %s frontmatter 解析", s))
 			}
 			for _, slug := range sf.ProvidesChanges {
 				if seen[slug] {
@@ -151,7 +153,7 @@ func deriveExpertPack(packDir, expert, srcURL string) (string, string, func(), e
 				seen[slug] = true
 				src := filepath.Join(packDir, "changes", slug+".yaml")
 				if _, err := os.Stat(src); err != nil {
-					return boom(fmt.Errorf("技能 %s provides_changes 引用 %q 不在包 %s changes/ 内——专家级安装无法携带（跨包编目请整包安装）", s, slug, packName))
+					return boom(ekiterrors.Newf("技能 %s provides_changes 引用 %q 不在包 %s changes/ 内——专家级安装无法携带（跨包编目请整包安装）", s, slug, packName))
 				}
 				if err := copyInto(src, filepath.Join(tmp, "changes", slug+".yaml")); err != nil {
 					return boom(err)
@@ -177,7 +179,7 @@ func deriveExpertPack(packDir, expert, srcURL string) (string, string, func(), e
 	if raw, err := os.ReadFile(filepath.Join(packDir, "analyzers.yaml")); err == nil {
 		var af analyzerFile
 		if err := yaml.Unmarshal(raw, &af); err != nil {
-			return boom(fmt.Errorf("analyzers.yaml 解析: %w", err))
+			return boom(ekiterrors.Wrap(err, "analyzers.yaml 解析"))
 		}
 		var mine []analyzerEntry
 		for _, e := range af.Analyzers {

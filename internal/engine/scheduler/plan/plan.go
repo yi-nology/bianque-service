@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-	rpt "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/report"
-	"gorm.io/gorm"
 	"strings"
 	"time"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	rpt "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/report"
+	ekiterrors "github.com/oekit/pkg/errors"
+	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/events"
@@ -143,7 +145,7 @@ func (p *Planner) MaybeSubmitDirectPlan(ctx context.Context, sess *model.Session
 			// 防原样重提（与 PlanAndApprove 同规）：修订版哈希与已驳回版本一致即拒。
 			dup, err := p.Deps().Gate.HasSamePlanHash(ctx, sess.CaseID, planHash(plan))
 			if err == nil && dup {
-				return nil, fmt.Errorf("修订方案与驳回版本相同（plan_hash 一致），拒绝重提")
+				return nil, ekiterrors.New("修订方案与驳回版本相同（plan_hash 一致），拒绝重提")
 			}
 			steps, err := repo.ListStepsBySession(ctx, p.Deps().DB, sess.SessionID)
 			if err != nil {
@@ -159,10 +161,10 @@ func (p *Planner) MaybeSubmitDirectPlan(ctx context.Context, sess *model.Session
 				return nil, err
 			}
 		} else if p.Deps().CuratedOnly && plan.Recommendation.RequiresExecution {
-			return nil, fmt.Errorf("本站点已开启 approval.curated_only：执行类方案必须引用已装包的编目变更块（recommendation.change_ref），自由 steps 处方拒绝提审")
+			return nil, ekiterrors.New("本站点已开启 approval.curated_only：执行类方案必须引用已装包的编目变更块（recommendation.change_ref），自由 steps 处方拒绝提审")
 		}
 		if dangerous := executors.ScreenSteps(plan.Recommendation.Steps.Std()); len(dangerous) > 0 {
-			return nil, fmt.Errorf("方案包含被禁止的命令，已在提交审批前拦截: %v", dangerous)
+			return nil, ekiterrors.Newf("方案包含被禁止的命令，已在提交审批前拦截: %v", dangerous)
 		}
 		// 执行内核必拒形态（$()/反引号）同闸前置：直派路径无重写循环，如实拦截
 		// （放行=过审批后死在执行，白费审批且会话失败收敛，见 ScreenKernelForms 注）。
@@ -170,7 +172,7 @@ func (p *Planner) MaybeSubmitDirectPlan(ctx context.Context, sess *model.Session
 		// 不执行）——不会进执行内核的方案不受筛（人工执行 $() 无害）。
 		if plan.Recommendation.RequiresExecution && mode != policy.ModePlan {
 			if bad := executors.ScreenKernelForms(plan.Recommendation.Steps.Std()); len(bad) > 0 {
-				return nil, fmt.Errorf("方案包含执行内核必拒的命令替换形态，已在提交审批前拦截: %v", bad)
+				return nil, ekiterrors.Newf("方案包含执行内核必拒的命令替换形态，已在提交审批前拦截: %v", bad)
 			}
 		}
 		if plan.Recommendation.RequiresExecution && strings.TrimSpace(sess.Host) == "" {
@@ -182,7 +184,7 @@ func (p *Planner) MaybeSubmitDirectPlan(ctx context.Context, sess *model.Session
 				}
 			}
 			if requiresHost {
-				return nil, fmt.Errorf("会话未指定目标主机，拒绝提交执行类方案（防止命令静默落在服务本机）；请重新发起并填写目标主机")
+				return nil, ekiterrors.New("会话未指定目标主机，拒绝提交执行类方案（防止命令静默落在服务本机）；请重新发起并填写目标主机")
 			}
 		}
 		base := expert.Seq
@@ -194,7 +196,7 @@ func (p *Planner) MaybeSubmitDirectPlan(ctx context.Context, sess *model.Session
 		_, ccReport, ccErr := p.Flow().RunAgentStep(ctx, sess, &expert.ID, base+1, "ops-scheduler",
 			agents.ChangeControlSlug, "readonly", "对方案做独立风险评估（等级/影响面/失败概率/回退完整性）", 1, []protocol.Report{*plan})
 		if ccErr != nil || ccReport == nil {
-			return nil, fmt.Errorf("风险评估环节失败: %v", ccErr)
+			return nil, ekiterrors.Newf("风险评估环节失败: %v", ccErr)
 		}
 		llmRisk := rpt.RiskFromText(ccReport.Risk)
 		if engineBase := rpt.RiskLevel(plan); engineBase > llmRisk {
@@ -246,9 +248,9 @@ func (p *Planner) MaybeSubmitDirectPlan(ctx context.Context, sess *model.Session
 			}
 			return plan, nil // 二次拒绝按现状收口：方案报告保留（决策留痕在审批单与时间线），会话照常收尾
 		case model.ApprovalCancelled:
-			return nil, fmt.Errorf("审批单已被用户取消，会话终止")
+			return nil, ekiterrors.New("审批单已被用户取消，会话终止")
 		default: // expired：超时 deny by default
-			return nil, fmt.Errorf("审批超时未批准，会话按失败收敛（deny by default）")
+			return nil, ekiterrors.New("审批超时未批准，会话按失败收敛（deny by default）")
 		}
 	}
 	// 不可达（循环内必 return）；防御性兜底按原报告收口。
@@ -275,7 +277,7 @@ func (p *Planner) reviseDirectPlan(ctx context.Context, sess *model.Session, tar
 		"readonly", instruction, 1, []protocol.Report{*prev})
 	if rerr != nil || revised == nil {
 		p.LogWarn("直派修订环节失败（按原报告收口）: session=%s err=%v", sess.SessionID, rerr)
-		return nil, fmt.Errorf("方案修订环节失败: %v", rerr)
+		return nil, ekiterrors.Newf("方案修订环节失败: %v", rerr)
 	}
 	return revised, nil
 }
@@ -292,7 +294,7 @@ func (p *Planner) PlanAndApprove(ctx context.Context, sess *model.Session, input
 		planStep, plan, err := p.Flow().RunAgentStep(ctx, sess, nil, 2, "ops-scheduler",
 			agents.HealPlanSlug, "plan", instruction, 1, artifacts)
 		if err != nil {
-			return nil, fmt.Errorf("方案环节失败: %w", err)
+			return nil, ekiterrors.Wrap(err, "方案环节失败")
 		}
 		if plan.Recommendation == nil || plan.Recommendation.Action == protocol.ActionNone {
 			return plan, nil // 方案权衡后无需执行
@@ -304,13 +306,13 @@ func (p *Planner) PlanAndApprove(ctx context.Context, sess *model.Session, input
 				return nil, err
 			}
 		} else if p.Deps().CuratedOnly && plan.Recommendation.RequiresExecution {
-			return nil, fmt.Errorf("本站点已开启 approval.curated_only：执行类方案必须引用已装包的编目变更块（recommendation.change_ref），自由 steps 处方拒绝提审")
+			return nil, ekiterrors.New("本站点已开启 approval.curated_only：执行类方案必须引用已装包的编目变更块（recommendation.change_ref），自由 steps 处方拒绝提审")
 		}
 		// 灾难命令黑名单前置到提审前：审批通过后才拦会白费整轮审批+凭据核销，驳回重提的
 		// 修订机会也随之丢失。命中即失败收敛（报告写明被拦命令）；MCP server 端 safety 门
 		// 仍为执行侧第二层。
 		if dangerous := executors.ScreenSteps(plan.Recommendation.Steps.Std()); len(dangerous) > 0 {
-			return nil, fmt.Errorf("方案包含被禁止的命令，已在提交审批前拦截: %v", dangerous)
+			return nil, ekiterrors.Newf("方案包含被禁止的命令，已在提交审批前拦截: %v", dangerous)
 		}
 		// 执行内核必拒形态（$()/反引号命令替换）前置到提审前，但与灾难黑名单不同走
 		// **回喂重写**而非失败收敛——形态问题方案环节可自愈（固定文件名/拆步），
@@ -326,7 +328,7 @@ func (p *Planner) PlanAndApprove(ctx context.Context, sess *model.Session, input
 						"备份/输出文件名改固定字面量（不要带时间戳变量），确需时间戳语义的拆成独立 date 步骤"
 					continue
 				}
-				return nil, fmt.Errorf("方案包含执行内核必拒的命令替换形态，已在提交审批前拦截: %v", bad)
+				return nil, ekiterrors.Newf("方案包含执行内核必拒的命令替换形态，已在提交审批前拦截: %v", bad)
 			}
 		}
 		// 执行防线：要真实执行的方案必须有明确目标机——空 host 时 shell_execute 的 host
@@ -340,12 +342,12 @@ func (p *Planner) PlanAndApprove(ctx context.Context, sess *model.Session, input
 			}
 		}
 		if requiresHost && strings.TrimSpace(sess.Host) == "" {
-			return nil, fmt.Errorf("会话未指定目标主机，拒绝提交执行类方案（防止命令静默落在服务本机）；请重新发起并填写目标主机")
+			return nil, ekiterrors.New("会话未指定目标主机，拒绝提交执行类方案（防止命令静默落在服务本机）；请重新发起并填写目标主机")
 		}
 		if attempt > 1 {
 			dup, err := p.Deps().Gate.HasSamePlanHash(ctx, sess.CaseID, planHash(plan))
 			if err == nil && dup {
-				return nil, fmt.Errorf("修订方案与驳回版本相同（plan_hash 一致），拒绝重提")
+				return nil, ekiterrors.New("修订方案与驳回版本相同（plan_hash 一致），拒绝重提")
 			}
 		}
 
@@ -361,9 +363,9 @@ func (p *Planner) PlanAndApprove(ctx context.Context, sess *model.Session, input
 			reviseNote = note
 			continue // 修订后重提
 		}
-		return nil, fmt.Errorf("审批状态异常: %s", status)
+		return nil, ekiterrors.Newf("审批状态异常: %s", status)
 	}
-	return nil, fmt.Errorf("方案经 %d 次提交仍未获批准，会话按失败收敛", maxAttempts)
+	return nil, ekiterrors.Newf("方案经 %d 次提交仍未获批准，会话按失败收敛", maxAttempts)
 }
 
 // SubmitForApproval 提审→风险评估→审批闸门→决策分发（PlanAndApprove 与链 execute 节点
@@ -378,7 +380,7 @@ func (p *Planner) SubmitForApproval(ctx context.Context, sess *model.Session,
 	_, ccReport, ccErr := p.Flow().RunAgentStep(ctx, sess, &planStep.ID, 3, "ops-scheduler",
 		agents.ChangeControlSlug, "readonly", "对方案做独立风险评估（等级/影响面/失败概率/回退完整性）", 1, []protocol.Report{*plan})
 	if ccErr != nil || ccReport == nil {
-		return "", "", nil, fmt.Errorf("风险评估环节失败: %v", ccErr)
+		return "", "", nil, ekiterrors.Newf("风险评估环节失败: %v", ccErr)
 	}
 	llmRisk := rpt.RiskFromText(ccReport.Risk)
 	if engineBase := rpt.RiskLevel(plan); engineBase > llmRisk {
@@ -453,11 +455,11 @@ func (p *Planner) SubmitForApproval(ctx context.Context, sess *model.Session,
 	case model.ApprovalRejected:
 		return model.ApprovalRejected, out.Note, nil, nil
 	case model.ApprovalCancelled: // 用户取消：会话已由取消 API 置 cancelled 终态
-		return "", "", nil, fmt.Errorf("审批单已被用户取消，会话终止")
+		return "", "", nil, ekiterrors.New("审批单已被用户取消，会话终止")
 	default: // expired：超时 deny by default
 		p.Publisher().Pub(sess.SessionID, sess.CaseID, &apStep.ID, eventbus.EventApprovalExpired, "warn",
 			map[string]any{"approval_id": out.ApprovalID, "policy": "超时未批一律不执行"})
-		return "", "", nil, fmt.Errorf("审批超时未批准，会话按失败收敛（deny by default）")
+		return "", "", nil, ekiterrors.New("审批超时未批准，会话按失败收敛（deny by default）")
 	}
 }
 
@@ -492,16 +494,16 @@ type ApprovalGateSpec struct {
 // 事件统一带 by（链侧 note 恒空）。决策后续（修订重提/执行/链终止）留调用方。
 func (p *Planner) RunApprovalGate(ctx context.Context, sess *model.Session, sp contract.ApprovalGateSpec) (*contract.GateOutcome, error) {
 	if err := repo.CreateStep(ctx, p.Deps().DB, sp.Step); err != nil {
-		return nil, fmt.Errorf("审批环节建行失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "审批环节建行失败")
 	}
 	stepID := sp.Step.ID
 	if _, err := repo.TransitionStep(ctx, p.Deps().DB, stepID, contract.StepCreated, contract.StepRunning); err != nil {
-		return nil, fmt.Errorf("审批环节启动失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "审批环节启动失败")
 	}
 	if ok, err := repo.TransitionStep(ctx, p.Deps().DB, stepID, contract.StepRunning, contract.StepWaitingApproval); err != nil || !ok {
 		_, _ = repo.SetStepError(ctx, p.Deps().DB, stepID, "进入等待审批态失败")
 		p.Publisher().StepFinished(sess.SessionID, sess.CaseID, stepID, sp.Slug, contract.StepFailed)
-		return nil, fmt.Errorf("审批环节进入等待态失败（ok=%v err=%v）", ok, err)
+		return nil, ekiterrors.Newf("审批环节进入等待态失败（ok=%v err=%v）", ok, err)
 	}
 	approvalID, err := p.Deps().Gate.Submit(ctx, sess, sp.Step, sp.Plan, sp.Risk, sp.Assessment)
 	if err != nil {
@@ -516,7 +518,7 @@ func (p *Planner) RunApprovalGate(ctx context.Context, sess *model.Session, sp c
 			p.LogWarn("审批环节收尾失败（Submit 失败后迁 cancelled）step=%d ok=%v err=%v", stepID, ok, terr)
 		}
 		p.Publisher().StepFinished(sess.SessionID, sess.CaseID, stepID, sp.Slug, contract.StepCancelled)
-		return nil, fmt.Errorf("提交审批失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "提交审批失败")
 	}
 	// 进入等待审批态：迁移写**判返回值**（此前丢弃 ⇒「写不进去」与「他方已处理」
 	// 都无声）。失败不阻断本轮（审批单已提交，决策仍会回来），但必须留痕 + 计数：
@@ -565,7 +567,7 @@ func (p *Planner) RunApprovalGate(ctx context.Context, sess *model.Session, sp c
 			p.Logf("审批环节收尾迁移失败: approval=%s → %s: %v", approvalID, stepStatus, terr)
 		}
 		p.Publisher().StepFinished(sess.SessionID, sess.CaseID, stepID, sp.Slug, stepStatus)
-		return nil, fmt.Errorf("等待审批失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "等待审批失败")
 	}
 	// 迁移用脱离 ctx：决策恰在会话超时/取消前一瞬落地时编排 ctx 已死，环节行会
 	// 永停 waiting_approval（台账不一致，实弹审计发现的极窄竞态窗口）。
@@ -586,14 +588,14 @@ func (p *Planner) ExecuteAndVerify(ctx context.Context, sess *model.Session, pla
 
 	// 治理边断言：执行必经变更管控（全拓扑唯一 allow 边；矩阵配错=测试红）。
 	if err := p.Deps().Guard.Assert(agents.ChangeControlSlug, agents.HealExecuteSlug, 2); err != nil {
-		return nil, fmt.Errorf("执行派发被拓扑拒绝: %w", err)
+		return nil, ekiterrors.Wrap(err, "执行派发被拓扑拒绝")
 	}
 	// 一次性核销执行凭据（§5.2）；失败=凭据不可信，拒绝执行并留痕。
 	ok, err := p.Deps().Gate.ConsumeToken(ctx, approvalID, token)
 	if err != nil || !ok {
 		p.Publisher().Pub(sess.SessionID, sess.CaseID, &planStepID, eventbus.EventReportViolation, "error",
 			map[string]any{"error": "执行凭据核销失败", "approval_id": approvalID})
-		return nil, fmt.Errorf("执行凭据核销失败（拒绝执行）: %v", err)
+		return nil, ekiterrors.Newf("执行凭据核销失败（拒绝执行）: %v", err)
 	}
 
 	// 灾难命令黑名单已在 PlanAndApprove 提审前拦截（此处不再重复——白费一轮审批）；
@@ -617,7 +619,7 @@ func (p *Planner) ExecuteAndVerify(ctx context.Context, sess *model.Session, pla
 		if terr != nil {
 			_, _ = repo.SetStepError(ctx, p.Deps().DB, execStep.ID, terr.Error())
 			p.Publisher().StepFinished(sess.SessionID, sess.CaseID, execStep.ID, agents.HealExecuteSlug, contract.StepFailed)
-			return nil, fmt.Errorf("取执行工具失败: %w", terr)
+			return nil, ekiterrors.Wrap(terr, "取执行工具失败")
 		}
 		// 操作审计门（spec §5 插点二·执行面）：已批准步骤逐次审计复读（verdict 恒 auto，
 		// 审批+一次性凭据在上游把关）；deny 分支矩阵层不可达（execute_step 恒放行），留痕为审计主语义。
@@ -666,7 +668,7 @@ func (p *Planner) ExecuteAndVerify(ctx context.Context, sess *model.Session, pla
 	if err != nil {
 		_, _ = repo.SetStepError(ctx, p.Deps().DB, execStep.ID, err.Error())
 		p.Publisher().StepFinished(sess.SessionID, sess.CaseID, execStep.ID, agents.HealExecuteSlug, contract.StepFailed)
-		return nil, fmt.Errorf("执行失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "执行失败")
 	}
 	if raw, jerr := json.Marshal(exec); jerr == nil {
 		_ = repo.SetStepReport(ctx, p.Deps().DB, execStep.ID, raw)
@@ -676,7 +678,7 @@ func (p *Planner) ExecuteAndVerify(ctx context.Context, sess *model.Session, pla
 
 	// 验证环节：change-control → post-verify。
 	if err := p.Deps().Guard.Assert(agents.ChangeControlSlug, agents.PostVerifySlug, 2); err != nil {
-		return nil, fmt.Errorf("验证派发被拓扑拒绝: %w", err)
+		return nil, ekiterrors.Wrap(err, "验证派发被拓扑拒绝")
 	}
 	verify := executors.VerifyReport(plan, exec, snaps...)
 	// 恢复确认（批次九十五二阶段）：告警解除确认 + 编目 verify_readonly 两路增益证据；
@@ -701,7 +703,7 @@ func (p *Planner) ExecuteAndVerify(ctx context.Context, sess *model.Session, pla
 		_ = repo.SetStepReport(ctx, p.Deps().DB, vStep.ID, raw)
 	}
 	if _, err := repo.TransitionStep(ctx, p.Deps().DB, vStep.ID, contract.StepCreated, contract.StepRunning); err != nil {
-		return nil, fmt.Errorf("验证环节启动失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "验证环节启动失败")
 	}
 	// created→succeeded 是转移表非法转移（守卫接线后会 0 行落空，环节永远停在 created）：
 	// 走 created→running→succeeded 标准两段。失败语义显性化：验证未通过/未验证（低置信）
@@ -712,7 +714,7 @@ func (p *Planner) ExecuteAndVerify(ctx context.Context, sess *model.Session, pla
 		vStatus = contract.StepFailed
 	}
 	if _, err := repo.TransitionStep(ctx, p.Deps().DB, vStep.ID, contract.StepRunning, vStatus); err != nil {
-		return nil, fmt.Errorf("验证环节收敛失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "验证环节收敛失败")
 	}
 	p.Publisher().StepFinished(sess.SessionID, sess.CaseID, vStep.ID, agents.PostVerifySlug, vStatus)
 	return verify, nil

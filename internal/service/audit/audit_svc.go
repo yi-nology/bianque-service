@@ -25,6 +25,8 @@ import (
 	"strconv"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/oagentkit/guardx/logredact"
 	"gorm.io/gorm"
 
@@ -314,18 +316,18 @@ func (s *AuditSvc) ForwardOnce(ctx context.Context) (uint64, error) {
 	if s.fwd.WebhookURL != "" {
 		if err := s.sendWebhook(events); err != nil {
 			metrics.ObserveAuditForwardFailed("webhook")
-			return cursor, fmt.Errorf("audit webhook 外发失败: %w", err)
+			return cursor, ekiterrors.Wrap(err, "audit webhook 外发失败")
 		}
 	}
 	if s.fwd.SyslogAddr != "" {
 		if err := s.sendSyslog(events); err != nil {
 			metrics.ObserveAuditForwardFailed("syslog")
-			return cursor, fmt.Errorf("audit syslog 外发失败: %w", err)
+			return cursor, ekiterrors.Wrap(err, "audit syslog 外发失败")
 		}
 	}
 	last := rows[len(rows)-1].ID
 	if err := repo.PutSetting(ctx, s.db, AuditForwardCursorKey, strconv.FormatUint(last, 10)); err != nil {
-		return cursor, fmt.Errorf("audit 游标推进失败: %w", err)
+		return cursor, ekiterrors.Wrap(err, "audit 游标推进失败")
 	}
 	return last, nil
 }
@@ -337,7 +339,7 @@ func (s *AuditSvc) loadCursor(ctx context.Context) (uint64, error) {
 	}
 	n, err := strconv.ParseUint(v, 10, 64)
 	if err != nil {
-		return 0, fmt.Errorf("audit 游标损坏 %q: %w", v, err)
+		return 0, ekiterrors.Wrapf(err, "audit 游标损坏 %q", v)
 	}
 	return n, nil
 }
@@ -351,7 +353,7 @@ func (s *AuditSvc) sendWebhook(events []auditWireEvent) error {
 	}
 	if !s.SkipOutboundGuard {
 		if err := egress.Callback.Check(s.fwd.WebhookURL); err != nil {
-			return fmt.Errorf("出站守卫拒绝: %w", err)
+			return ekiterrors.Wrap(err, "出站守卫拒绝")
 		}
 	}
 	req, err := http.NewRequest(http.MethodPost, s.fwd.WebhookURL, bytes.NewReader(body))
@@ -378,7 +380,7 @@ func (s *AuditSvc) sendWebhook(events []auditWireEvent) error {
 		_ = resp.Body.Close()
 	}()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("非 2xx: status=%d", resp.StatusCode)
+		return ekiterrors.Newf("非 2xx: status=%d", resp.StatusCode)
 	}
 	return nil
 }

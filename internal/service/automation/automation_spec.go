@@ -5,10 +5,11 @@ package automation
 import (
 	"context"
 	"fmt"
-	ekiterrors "github.com/oekit/pkg/errors"
 	"slices"
 	"strings"
 	"time"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/oagentkit/textx/textutil"
 	"github.com/oekit/pkg/timex/cron"
@@ -88,7 +89,7 @@ func nextFireCron(expr string, from time.Time) (time.Time, error) {
 	}
 	next := sch.Next(from)
 	if next.IsZero() {
-		return time.Time{}, fmt.Errorf("cron 表达式 %q 无未来触发点", expr)
+		return time.Time{}, ekiterrors.Newf("cron 表达式 %q 无未来触发点", expr)
 	}
 	if !next.After(time.Now()) {
 		next = sch.Next(time.Now())

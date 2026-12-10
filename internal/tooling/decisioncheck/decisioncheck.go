@@ -36,6 +36,8 @@ import (
 	"strings"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"gopkg.in/yaml.v3"
 
 	"github.com/oagentkit/llm/decision"
@@ -384,15 +386,15 @@ func parseThresholds(raw string) ([]float64, error) {
 		}
 		var f float64
 		if _, err := fmt.Sscanf(part, "%g", &f); err != nil {
-			return nil, fmt.Errorf("档位 %q 不是数字", part)
+			return nil, ekiterrors.Newf("档位 %q 不是数字", part)
 		}
 		if f < 0 || f > 1 {
-			return nil, fmt.Errorf("档位 %v 越界（0-1）", f)
+			return nil, ekiterrors.Newf("档位 %v 越界（0-1）", f)
 		}
 		out = append(out, f)
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("没有有效档位")
+		return nil, ekiterrors.New("没有有效档位")
 	}
 	sort.Float64s(out)
 	return out, nil

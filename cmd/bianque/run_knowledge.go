@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/oagentkit/rag"
 	"github.com/oagentkit/rag/milvus"
@@ -72,7 +74,7 @@ func setupKnowledgeBackend(cfg *conf.Config, log logx.Logger,
 				return nil, err
 			}
 			if len(vecs) == 0 {
-				return nil, fmt.Errorf("空向量")
+				return nil, ekiterrors.New("空向量")
 			}
 			return vecs[0], nil
 		}

@@ -261,7 +261,7 @@ func (s *ChainSvc) PackDefYAML(slug string) (string, error) {
 	}
 	raw, err := chainSpecYAML(def)
 	if err != nil {
-		return "", fmt.Errorf("包链 %s def 序列化失败: %w", slug, err)
+		return "", ekiterrors.Wrapf(err, "包链 %s def 序列化失败", slug)
 	}
 	return string(raw), nil
 }
@@ -371,7 +371,7 @@ func (s *ChainSvc) SetEnabled(ctx context.Context, id string, enabled bool) (*mo
 	}
 	if s.refresher != nil {
 		if err := s.refresher(); err != nil {
-			return nil, fmt.Errorf("刷新引擎视图失败: %w", err)
+			return nil, ekiterrors.Wrap(err, "刷新引擎视图失败")
 		}
 	}
 	latest, err := repo.GetChainTemplate(ctx, s.db, id)
@@ -700,7 +700,7 @@ func (s *ChainSvc) validateServiceRules(def *agents.ChainDef) []string {
 // 任何节点（「双表示」的典型坑：内存里是图，序列化出来是树）。
 func chainSpecYAML(def *agents.ChainDef) ([]byte, error) {
 	if def == nil {
-		return nil, fmt.Errorf("链定义为空")
+		return nil, ekiterrors.New("链定义为空")
 	}
 	if def.IsGraph() {
 		return yaml.Marshal(def.Graph)
@@ -755,16 +755,16 @@ func ParseChainSpec(expectSlug string, specYAML []byte) (*agents.ChainDef, error
 		def.Slug = expectSlug
 	}
 	if def.Slug != expectSlug {
-		return nil, fmt.Errorf("spec 内 slug %q 与模板 slug %q 不一致", def.Slug, expectSlug)
+		return nil, ekiterrors.Newf("spec 内 slug %q 与模板 slug %q 不一致", def.Slug, expectSlug)
 	}
 	if def.IsGraph() {
 		if len(def.Graph.Nodes) == 0 {
-			return nil, fmt.Errorf("链 %s 无节点", expectSlug)
+			return nil, ekiterrors.Newf("链 %s 无节点", expectSlug)
 		}
 		return def, nil
 	}
 	if len(def.Steps) == 0 {
-		return nil, fmt.Errorf("链 %s 无步骤", expectSlug)
+		return nil, ekiterrors.Newf("链 %s 无步骤", expectSlug)
 	}
 	return def, nil
 }

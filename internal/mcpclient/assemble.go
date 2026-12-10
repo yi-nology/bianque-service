@@ -3,10 +3,11 @@
 package mcpclient
 
 import (
-	"fmt"
 	"os"
 	"strings"
 	"time"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/mark3labs/mcp-go/client/transport"
 
@@ -32,15 +33,15 @@ func BuildServerConfig(name string, sc conf.MCPServer, envExtra []string, oauth 
 	command, url := sc.Command, strings.TrimSpace(sc.URL)
 	switch {
 	case len(command) > 0 && url != "":
-		return mcp.ServerConfig{}, fmt.Errorf("MCP server %s: command 与 url 互斥，只配其一", name)
+		return mcp.ServerConfig{}, ekiterrors.Newf("MCP server %s: command 与 url 互斥，只配其一", name)
 	case len(command) == 0 && url == "":
-		return mcp.ServerConfig{}, fmt.Errorf("MCP server %s: 缺少 command 或 url 之一", name)
+		return mcp.ServerConfig{}, ekiterrors.Newf("MCP server %s: 缺少 command 或 url 之一", name)
 	case url != "":
 		// url 模式禁 env 注入（到不了远端进程）；凭证引用本身放行=files-only 物化
 		//（批次三百四十：staging 文件供宿主 sidecar 消费，如 k8sgpt 集群变体的
 		// kubeconfig——调用方装配层负责物化，本函数只管传输面语义）。
 		if len(envExtra) > 0 {
-			return mcp.ServerConfig{}, fmt.Errorf("MCP server %s: url 传输不支持 env 注入（凭证走 files-only 物化，密钥请放 headers 的 $ENV 引用）", name)
+			return mcp.ServerConfig{}, ekiterrors.Newf("MCP server %s: url 传输不支持 env 注入（凭证走 files-only 物化，密钥请放 headers 的 $ENV 引用）", name)
 		}
 		headers := make(map[string]string, len(sc.Headers))
 		for k, v := range sc.Headers {
@@ -60,11 +61,11 @@ func BuildServerConfig(name string, sc conf.MCPServer, envExtra []string, oauth 
 				hooks = oauth[0]
 			}
 			if hooks.RedirectURI == "" || hooks.Tokens == nil {
-				return mcp.ServerConfig{}, fmt.Errorf("MCP server %s: auth 配置需要 OAuth 装配钩子（RedirectURI/Tokens）", name)
+				return mcp.ServerConfig{}, ekiterrors.Newf("MCP server %s: auth 配置需要 OAuth 装配钩子（RedirectURI/Tokens）", name)
 			}
 			secret := os.ExpandEnv(sc.Auth.ClientSecret)
 			if sc.Auth.ClientSecret != "" && secret == "" {
-				return mcp.ServerConfig{}, fmt.Errorf("MCP server %s: auth.client_secret $ENV 展开为空（密钥不落配置文件纪律）", name)
+				return mcp.ServerConfig{}, ekiterrors.Newf("MCP server %s: auth.client_secret $ENV 展开为空（密钥不落配置文件纪律）", name)
 			}
 			out.OAuth = &mcp.OAuthClientConfig{
 				ClientID:     sc.Auth.ClientID,

@@ -16,8 +16,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	ekitstringx "github.com/oekit/pkg/stringx"
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"time"
+
+	ekitstringx "github.com/oekit/pkg/stringx"
 )
 
 type a2aCard struct {
@@ -42,7 +45,7 @@ func cmdA2AImport(args []string) error {
 		return err
 	}
 	if strings.TrimSpace(*url) == "" {
-		return fmt.Errorf("-url 必填（远端 A2A agent base URL）")
+		return ekiterrors.New("-url 必填（远端 A2A agent base URL）")
 	}
 	base := strings.TrimRight(strings.TrimSpace(*url), "/")
 	card, err := fetchCardPublic(base)
@@ -138,7 +141,7 @@ func fetchCardPublic(base string) (*a2aCard, error) {
 		}
 		resp, err := client.Do(req)
 		if err != nil {
-			return nil, fmt.Errorf("agent card 拉取失败: %w", err)
+			return nil, ekiterrors.Wrap(err, "agent card 拉取失败")
 		}
 		func() {
 			defer func() { _ = resp.Body.Close() }()
@@ -157,7 +160,7 @@ func fetchCardPublic(base string) (*a2aCard, error) {
 			return card, nil
 		}
 	}
-	return nil, fmt.Errorf("agent card 拉取失败（%s/.well-known/agent-card.json 不可用）", base)
+	return nil, ekiterrors.Newf("agent card 拉取失败（%s/.well-known/agent-card.json 不可用）", base)
 }
 
 func sanitizeSlug(s string) string {

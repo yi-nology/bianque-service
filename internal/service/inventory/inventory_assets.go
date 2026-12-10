@@ -119,17 +119,17 @@ func (s *InventorySvc) CreateExpert(pack, dir, agentYAML, prompt, operator strin
 		return "", "", ekiterrors.NewConflictError(fmt.Sprintf("目标目录已存在: %s", filepath.ToSlash(filepath.Join(pack, dir))))
 	}
 	if err := os.MkdirAll(dirAbs, 0o755); err != nil {
-		return "", "", fmt.Errorf("建目录失败: %w", err)
+		return "", "", ekiterrors.Wrap(err, "建目录失败")
 	}
 	agentPath := filepath.Join(dirAbs, "agent.yaml")
 	promptPath := filepath.Join(dirAbs, "prompt.md")
 	if err := writeFileAtomic(agentPath, []byte(agentYAML)); err != nil {
 		_ = os.RemoveAll(dirAbs)
-		return "", "", fmt.Errorf("写盘失败（文件系统只读？）: %w", err)
+		return "", "", ekiterrors.Wrap(err, "写盘失败（文件系统只读？）")
 	}
 	if err := writeFileAtomic(promptPath, []byte(prompt)); err != nil {
 		_ = os.RemoveAll(dirAbs)
-		return "", "", fmt.Errorf("写盘失败（文件系统只读？）: %w", err)
+		return "", "", ekiterrors.Wrap(err, "写盘失败（文件系统只读？）")
 	}
 	if s.reload != nil {
 		// lock-callback: safe 组合根装配为 `experts.Reload`（专家面独立锁）——不取
@@ -185,7 +185,7 @@ func (s *InventorySvc) CreatePack(name, content, operator string) (string, error
 	}
 	out, err := yaml.Marshal(manifest)
 	if err != nil {
-		return "", fmt.Errorf("pack.yaml 生成失败: %w", err)
+		return "", ekiterrors.Wrap(err, "pack.yaml 生成失败")
 	}
 
 	s.mu.Lock()
@@ -195,18 +195,18 @@ func (s *InventorySvc) CreatePack(name, content, operator string) (string, error
 		return "", ekiterrors.NewConflictError(fmt.Sprintf("目标目录已存在: %s", filepath.ToSlash(name)))
 	}
 	if err := os.MkdirAll(dirAbs, 0o755); err != nil {
-		return "", fmt.Errorf("建目录失败: %w", err)
+		return "", ekiterrors.Wrap(err, "建目录失败")
 	}
 	manifestPath := filepath.Join(dirAbs, "pack.yaml")
 	if err := writeFileAtomic(manifestPath, out); err != nil {
 		_ = os.RemoveAll(dirAbs)
-		return "", fmt.Errorf("写盘失败（文件系统只读？）: %w", err)
+		return "", ekiterrors.Wrap(err, "写盘失败（文件系统只读？）")
 	}
 	// changelog 字段已在 marshal 前定稿（此处只落它指向的那个文件）。
 	if err := writeFileAtomic(filepath.Join(dirAbs, filepath.FromSlash(manifest.Changelog)),
 		[]byte(packChangelogFirst(name, manifest.Version))); err != nil {
 		_ = os.RemoveAll(dirAbs)
-		return "", fmt.Errorf("写盘失败（文件系统只读？）: %w", err)
+		return "", ekiterrors.Wrap(err, "写盘失败（文件系统只读？）")
 	}
 	if s.reload != nil {
 		// lock-callback: safe 组合根装配为 `experts.Reload`（专家面独立锁）——不取

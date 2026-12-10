@@ -28,6 +28,8 @@ import (
 	"sort"
 	"strings"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"gopkg.in/yaml.v3"
 )
 
@@ -106,7 +108,7 @@ func strictValidate(node *yaml.Node, t reflect.Type, path string) error {
 			}
 			ft, ok := keys[key]
 			if !ok {
-				return fmt.Errorf("%s: %s", path, unknownKeyDetail(key, keys))
+				return ekiterrors.Newf("%s: %s", path, unknownKeyDetail(key, keys))
 			}
 			if err := strictValidate(node.Content[i+1], ft, path+"."+key); err != nil {
 				return err

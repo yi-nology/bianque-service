@@ -77,7 +77,7 @@ func (s *RunbookSvc) Distill(ctx context.Context, sessionID string) (*SkillDraft
 		if ekiterrors.As(err, &biz) && biz.HTTPCode == 404 {
 			return nil, ekiterrors.NewNotFoundError(fmt.Sprintf("会话 %s 不存在", sessionID))
 		}
-		return nil, fmt.Errorf("会话不存在: %w", err)
+		return nil, ekiterrors.Wrap(err, "会话不存在")
 	}
 	// 门槛：仅成功会话可提炼——失败会话的 final_report 是失败文案，提炼成方法论会固化坏路径。
 	if sess.Status != model.SessionSucceeded {
@@ -103,7 +103,7 @@ func (s *RunbookSvc) Distill(ctx context.Context, sessionID string) (*SkillDraft
 	}
 	name, desc, err := validateDraft(content)
 	if err != nil {
-		return nil, fmt.Errorf("提炼产物校验失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "提炼产物校验失败")
 	}
 	draft := &SkillDraft{Name: name, Description: desc, Content: content, Mock: mock}
 	if mock { // mock 草稿的 name 从标题派生（frontmatter 里是占位名）
@@ -170,7 +170,7 @@ func (s *RunbookSvc) llmDraft(ctx context.Context, mat *distillMaterial) (string
 	// 辅助调用预算闸（批次二百八十三）：提炼是 best-effort 增益件，打满即跳过
 	// （fail-soft，与 LLM 调用失败同语义上抛由调用方降级）。
 	if !s.auxBudget.Allow(runbookModelSlug) {
-		return "", fmt.Errorf("提炼辅助调用预算耗尽（每小时上限 %d 次），请稍后再试", s.auxBudget.Limit())
+		return "", ekiterrors.Newf("提炼辅助调用预算耗尽（每小时上限 %d 次），请稍后再试", s.auxBudget.Limit())
 	}
 	mdl := s.router.For(runbookModelSlug)
 	// 提炼限时（实弹审计）：客户端挂着就无超时，而 s.mu 是跨会话全局锁——一次挂起
@@ -181,7 +181,7 @@ func (s *RunbookSvc) llmDraft(ctx context.Context, mat *distillMaterial) (string
 		{Role: schema.User, Content: tpl},
 	})
 	if err != nil {
-		return "", fmt.Errorf("提炼 LLM 调用失败: %w", err)
+		return "", ekiterrors.Wrap(err, "提炼 LLM 调用失败")
 	}
 	// 返回前剥围栏：校验与存储必须见同一字节——validateDraft 只在局部副本上 stripFence，
 	// 模型若用 ```markdown 包输出，Distill 能过但草稿 content 到 CreateSkill 必被格式校验拒。
@@ -199,13 +199,13 @@ func validateDraft(content string) (name, desc string, err error) {
 	content = stripFence(content)
 	meta, _, err := akskill.ParseRichFrontmatter("draft", content)
 	if err != nil {
-		return "", "", fmt.Errorf("frontmatter 解析失败: %w", err)
+		return "", "", ekiterrors.Wrap(err, "frontmatter 解析失败")
 	}
 	if err := meta.Validate(); err != nil {
-		return "", "", fmt.Errorf("frontmatter 校验失败: %w", err)
+		return "", "", ekiterrors.Wrap(err, "frontmatter 校验失败")
 	}
 	if strings.TrimSpace(meta.Title) == "" {
-		return "", "", fmt.Errorf("frontmatter name 缺失或非法")
+		return "", "", ekiterrors.New("frontmatter name 缺失或非法")
 	}
 	name = slugify(meta.Title, "")
 	return name, meta.Description, nil

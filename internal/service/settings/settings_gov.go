@@ -232,13 +232,13 @@ func (s *SettingsSvc) govBase() GovSettings {
 func (s *SettingsSvc) loadGovOverrides(ctx context.Context) (o govOverrides, exists bool, err error) {
 	raw, err := repo.GetSetting(ctx, s.db, settingKeyGovernance)
 	if err != nil {
-		return o, false, fmt.Errorf("读治理覆盖层失败: %w", err)
+		return o, false, ekiterrors.Wrap(err, "读治理覆盖层失败")
 	}
 	if raw == "" {
 		return o, false, nil
 	}
 	if err := json.Unmarshal([]byte(raw), &o); err != nil {
-		return o, true, fmt.Errorf("治理覆盖层损坏: %w", err)
+		return o, true, ekiterrors.Wrap(err, "治理覆盖层损坏")
 	}
 	return o, true, nil
 }
@@ -433,7 +433,7 @@ func (s *SettingsSvc) UpdateGovernance(ctx context.Context, req UpdateGovReq) (*
 		return nil, err
 	}
 	if err := repo.PutSetting(ctx, s.db, settingKeyGovernance, string(buf)); err != nil {
-		return nil, fmt.Errorf("写治理覆盖层失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "写治理覆盖层失败")
 	}
 	// 审计留痕（批次二百六十六）：治理覆盖层整体替换是高危管理动作。URL 三键
 	//（notify_url/notify_base_url/websearch_base_url）只记非空布尔——webhook URL
@@ -558,7 +558,7 @@ func (s *SettingsSvc) GetModelPolicies(ctx context.Context) (ModelPolicySet, err
 		return ModelPolicySet{}, nil
 	}
 	if err := json.Unmarshal([]byte(raw), &set); err != nil {
-		return set, fmt.Errorf("模型策略存档损坏: %w", err)
+		return set, ekiterrors.Wrap(err, "模型策略存档损坏")
 	}
 	return set, nil
 }

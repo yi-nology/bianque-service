@@ -18,6 +18,8 @@ import (
 	"strings"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/oagentkit/textx/textutil"
 	"github.com/oekit/concurrency/syncx"
 	"github.com/yi-nology/goagent-kernel/protocol"
@@ -59,7 +61,7 @@ type exploreFinding struct {
 func (r *Runner) DispatchExplore(ctx context.Context, sessionID, host, cluster string, aspects []string) (string, error) {
 	topics, dropped := NormalizeAspects(aspects)
 	if len(topics) == 0 {
-		return "", fmt.Errorf("dispatch_explore 需要至少 1 个非空勘探命题（上限 %d 个）", exploreMaxAspects)
+		return "", ekiterrors.Newf("dispatch_explore 需要至少 1 个非空勘探命题（上限 %d 个）", exploreMaxAspects)
 	}
 	// FanInLimitCtx：受限并发扇出 + panic 收编进槽（槽位按 i 保序——渲染顺序
 	// 与 topics 一致）。容量闸「满即拒不排队」、单路超时、部分失败文案、

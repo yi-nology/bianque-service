@@ -20,6 +20,8 @@ import (
 	"regexp"
 	"strings"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	rag "github.com/oagentkit/rag"
 	akskill "github.com/oagentkit/skillkit/skill"
 	"gorm.io/gorm"
@@ -170,7 +172,7 @@ func (s *Svc) resolveFile(ctx context.Context, sessionID, fileID string) (string
 		return "", err
 	}
 	if row.SessionID == "" || row.SessionID != sessionID {
-		return "", fmt.Errorf("attachment not bound to this session")
+		return "", ekiterrors.New("attachment not bound to this session")
 	}
 	if row.Kind != "text" {
 		return fmt.Sprintf("附件 %s（%s）：二进制内容不内联", row.Filename, row.MimeType), nil

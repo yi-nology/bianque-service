@@ -8,10 +8,11 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"time"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	ekitretry "github.com/oekit/concurrency/retry"
 	"github.com/oekit/pkg/encoding"
@@ -34,7 +35,7 @@ type MasterKey struct {
 func newMasterKey(b []byte) (*MasterKey, error) {
 	box, err := secretx.NewBox(b)
 	if err != nil {
-		return nil, fmt.Errorf("凭证加密盒装配失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "凭证加密盒装配失败")
 	}
 	return &MasterKey{b: b, box: box}, nil
 }
@@ -44,7 +45,7 @@ func LoadMasterKey(envVal, dataDir string) (*MasterKey, error) {
 	if envVal != "" {
 		b, err := decodeKey(envVal)
 		if err != nil {
-			return nil, fmt.Errorf("主密钥环境变量非法: %w", err)
+			return nil, ekiterrors.Wrap(err, "主密钥环境变量非法")
 		}
 		return newMasterKey(b)
 	}
@@ -52,7 +53,7 @@ func LoadMasterKey(envVal, dataDir string) (*MasterKey, error) {
 	if raw, err := os.ReadFile(path); err == nil {
 		b, err := decodeKey(string(raw))
 		if err != nil {
-			return nil, fmt.Errorf("密钥文件 %s 非法: %w", path, err)
+			return nil, ekiterrors.Wrapf(err, "密钥文件 %s 非法", path)
 		}
 		return newMasterKey(b)
 	}
@@ -64,7 +65,7 @@ func LoadMasterKey(envVal, dataDir string) (*MasterKey, error) {
 	// 落盘文件与内存密钥错配导致密文互不可解（自挖 bug ④）。败者回读胜者写入的钥匙。
 	// 写前补 MkdirAll：fresh clone / PG 存储下 data 目录可能不存在，OpenFile 直接 open 失败（首启必踩）。
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, fmt.Errorf("主密钥目录创建失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "主密钥目录创建失败")
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
@@ -74,11 +75,11 @@ func LoadMasterKey(envVal, dataDir string) (*MasterKey, error) {
 			// 退避骨架单源 ekit/pkg/retry.Do（ekit v0.34.0；init 路径无 ctx 传 nil）。
 			k, rerr := readMasterKeyWithRetry(path)
 			if rerr != nil {
-				return nil, fmt.Errorf("主密钥回读失败（他进程写入未就绪?）: %w", rerr)
+				return nil, ekiterrors.Wrap(rerr, "主密钥回读失败（他进程写入未就绪?）")
 			}
 			return k, nil
 		}
-		return nil, fmt.Errorf("主密钥文件生成失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "主密钥文件生成失败")
 	}
 	if _, werr := f.Write([]byte(hex.EncodeToString(b))); werr != nil {
 		_ = f.Close()

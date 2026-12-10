@@ -501,7 +501,7 @@ func (s *MemorySvc) llmExtract(ctx context.Context, kind, subject string, sess *
 	// 辅助调用预算闸（批次二百八十三）：蒸馏是 best-effort 增益件，打满即跳过
 	// （Distill 失败只 WARN 不影响归档主链路，预算耗尽同语义）。
 	if !s.auxBudget.Allow(memoryModelSlug) {
-		return nil, fmt.Errorf("记忆蒸馏辅助调用预算耗尽（每小时上限 %d 次），本轮跳过", s.auxBudget.Limit())
+		return nil, ekiterrors.Newf("记忆蒸馏辅助调用预算耗尽（每小时上限 %d 次），本轮跳过", s.auxBudget.Limit())
 	}
 	// 素材按**会话团队**分层：别队的事实不进 LLM 的提示（那是内容泄漏，
 	// 且泄漏面比召回面更宽——它把别队事实发给了模型）。
@@ -523,7 +523,7 @@ func (s *MemorySvc) llmExtract(ctx context.Context, kind, subject string, sess *
 	defer cancel()
 	resp, err := mdl.Generate(gctx, []*schema.Message{{Role: schema.User, Content: tpl}})
 	if err != nil {
-		return nil, fmt.Errorf("记忆蒸馏 LLM 调用失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "记忆蒸馏 LLM 调用失败")
 	}
 	return parseMemoryCandidates(resp.Content), nil
 }
@@ -867,7 +867,7 @@ func (s *MemorySvc) llmSubjectPage(ctx context.Context, atoms []model.MemoryAtom
 	// 辅助调用预算闸（批次二百八十三）：sweep 与手动重生成共用画像 slug 窗口；
 	// 打满即失败返回（failure-keeps-old——旧画像保留，下轮 sweep 再试）。
 	if !s.auxBudget.Allow(memoryPageModelSlug) {
-		return "", fmt.Errorf("画像生成辅助调用预算耗尽（每小时上限 %d 次）", s.auxBudget.Limit())
+		return "", ekiterrors.Newf("画像生成辅助调用预算耗尽（每小时上限 %d 次）", s.auxBudget.Limit())
 	}
 	tpl := memoryPagePrompt + "<facts>\n" + subjectPageFacts(atoms, subjectPageFactsLimit) + "\n</facts>\n"
 	mdl := s.router.For(memoryPageModelSlug)
@@ -875,7 +875,7 @@ func (s *MemorySvc) llmSubjectPage(ctx context.Context, atoms []model.MemoryAtom
 	defer cancel()
 	resp, err := mdl.Generate(gctx, []*schema.Message{{Role: schema.User, Content: tpl}})
 	if err != nil {
-		return "", fmt.Errorf("画像生成 LLM 调用失败: %w", err)
+		return "", ekiterrors.Wrap(err, "画像生成 LLM 调用失败")
 	}
 	return strings.TrimSpace(resp.Content), nil
 }

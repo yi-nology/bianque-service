@@ -10,10 +10,12 @@ package generalist
 import (
 	"context"
 	"fmt"
+	"strings"
+
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 	rpt "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/report"
-	"strings"
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -98,7 +100,7 @@ func (g *Generalist) GeneralistFlow(ctx context.Context, sess *model.Session, in
 		_, final, err := g.Flow().RunAgentStep(ctx, sess, &evalID, 1, "ops-scheduler",
 			intent.TargetGeneralist, "readonly", flowInput, 2, nil, contract.WithStepLabel("追问直答"))
 		if err != nil || final == nil {
-			return nil, fmt.Errorf("通用顾问追问环节失败: %w", err)
+			return nil, ekiterrors.Wrap(err, "通用顾问追问环节失败")
 		}
 		// 直答大纲（批次二百一十七）：通用轨终报落 answer 档——交接分支在上面已提前
 		// 返回（heal-plan 产物保持诊断大纲，换轨即换格式）。

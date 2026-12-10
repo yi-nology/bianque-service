@@ -6,7 +6,7 @@ package scheduler
 // 服务面包装（nil 闸 + plain error → 4xx 翻译，文案逐字保留——契约测试按文案断言）。
 
 import (
-	"fmt"
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 )
@@ -28,22 +28,22 @@ func (s *Scheduler) ValidateExpertSlug(slug string) error {
 		// 绑定对象是诊断链（custom 前缀或链视图成员——含包声明链，2026-10-01 与
 		// classifyFor 直派判定同语义化）；不在视图=不存在/停用。
 		if dp.Chains == nil || dp.Chains[slug] == nil {
-			return fmt.Errorf("chain slug %q 不存在或已停用", slug)
+			return ekiterrors.Newf("chain slug %q 不存在或已停用", slug)
 		}
 		return nil
 	}
 	if dp.Reg == nil {
-		return fmt.Errorf("专家名册未装配，不可绑定专家")
+		return ekiterrors.New("专家名册未装配，不可绑定专家")
 	}
 	def, ok := dp.Reg.Get(slug)
 	if !ok {
-		return fmt.Errorf("expert_slug 未知: %q（未注册专家）", slug)
+		return ekiterrors.Newf("expert_slug 未知: %q（未注册专家）", slug)
 	}
 	if def.Kind == agents.KindStub {
-		return fmt.Errorf("expert_slug %q 是 stub 占位，不可绑定", slug)
+		return ekiterrors.Newf("expert_slug %q 是 stub 占位，不可绑定", slug)
 	}
 	if !dp.Plug.Enabled(slug) {
-		return fmt.Errorf("expert_slug %q 已停用，请启用后再绑定", slug)
+		return ekiterrors.Newf("expert_slug %q 已停用，请启用后再绑定", slug)
 	}
 	return nil
 }

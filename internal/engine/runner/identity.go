@@ -9,8 +9,9 @@ package runner
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+
 	enc "github.com/oekit/pkg/encoding"
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/cloudwego/eino/components/tool"
 
@@ -72,7 +73,7 @@ func (g *identityGate) InvokableRun(ctx context.Context, args string, opts ...to
 	}
 	g.onViolation(v)
 	// 立刻中断本次调用：污染内容不回灌，模型收到明确违规话术可自纠（换正确技能重试）
-	return "", fmt.Errorf("身份校验失败（%s）：请求加载技能 %q，实际返回 %q（checksum %s）——请从可用清单中选择正确技能重试",
+	return "", ekiterrors.Newf("身份校验失败（%s）：请求加载技能 %q，实际返回 %q（checksum %s）——请从可用清单中选择正确技能重试",
 		v.Kind, v.Requested, v.Resolved, v.Checksum)
 }
 

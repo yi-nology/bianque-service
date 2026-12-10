@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strings"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"gopkg.in/yaml.v3"
 )
 
@@ -91,7 +93,7 @@ func packExperts(packDir string) ([]expertSummary, error) {
 			} `yaml:"tools"`
 		}
 		if err := yaml.Unmarshal(araw, &agent); err != nil {
-			return nil, fmt.Errorf("%s/agent.yaml 解析: %w", d.Name(), err)
+			return nil, ekiterrors.Wrapf(err, "%s/agent.yaml 解析", d.Name())
 		}
 		sum := expertSummary{Dir: d.Name(), Slug: agent.Slug, Kind: agent.Kind}
 

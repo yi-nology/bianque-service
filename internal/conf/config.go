@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/oekit/registry/nacos"
 	"gopkg.in/yaml.v3"
 )
@@ -22,7 +24,7 @@ func (d *Duration) UnmarshalYAML(value *yaml.Node) error {
 	}
 	parsed, err := time.ParseDuration(s)
 	if err != nil {
-		return fmt.Errorf("非法时长 %q: %w", s, err)
+		return ekiterrors.Wrapf(err, "非法时长 %q", s)
 	}
 	*d = Duration(parsed)
 	return nil
@@ -1067,12 +1069,12 @@ func LoadFrom(env string) (*Config, error) {
 	path := fmt.Sprintf("etc/config-%s.yaml", env)
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("读取配置 %s 失败: %w", path, err)
+		return nil, ekiterrors.Wrapf(err, "读取配置 %s 失败", path)
 	}
 
 	cfg := &Config{}
 	if err := yaml.Unmarshal(data, cfg); err != nil {
-		return nil, fmt.Errorf("解析配置 %s 失败: %w", path, err)
+		return nil, ekiterrors.Wrapf(err, "解析配置 %s 失败", path)
 	}
 	applyEnvOverrides(cfg)
 	expandMCPRefs(cfg)
@@ -1088,18 +1090,18 @@ func (c *Config) validate() error {
 	switch c.Mode {
 	case "standalone", "cluster":
 	default:
-		return fmt.Errorf("mode 非法: %q（standalone|cluster）", c.Mode)
+		return ekiterrors.Newf("mode 非法: %q（standalone|cluster）", c.Mode)
 	}
 	// 强制鉴权下的密钥要求：cluster 副本必须共享同一 jwt_secret（重启/漂移会话态
 	// 一致性），缺了拒绝启动；standalone 缺密钥时 run.go 自动生成进程内随机密钥
 	//（不可伪造方向，代价仅重启后登录态失效），不拦启动。
 	if c.AuthEnabled() && c.Auth.JWTSecret == "" && c.Mode == "cluster" {
-		return fmt.Errorf("cluster 模式下 auth.enabled=true 需要 auth.jwt_secret（全副本共享）")
+		return ekiterrors.New("cluster 模式下 auth.enabled=true 需要 auth.jwt_secret（全副本共享）")
 	}
 	switch c.Approval.DefaultMode {
 	case "", "confirm", "auto", "plan", "full": // 空=confirm 缺省（applyDefaults 会补齐；手工构造配置直调 validate 也合法）
 	default:
-		return fmt.Errorf("approval.default_mode 非法: %q（confirm|auto|plan|full）", c.Approval.DefaultMode)
+		return ekiterrors.Newf("approval.default_mode 非法: %q（confirm|auto|plan|full）", c.Approval.DefaultMode)
 	}
 	// 决策模型段（System One 协议）：模式非法 / 门槛越界 / 开了却没端点 ⇒ 拒启动。
 	// 理由同「配置齐即激活须显性化」：mode=active 却没有 base_url 时若放行，
@@ -1107,33 +1109,33 @@ func (c *Config) validate() error {
 	switch strings.ToLower(strings.TrimSpace(c.Decision.Mode)) {
 	case "", DecisionModeOff, DecisionModeShadow, DecisionModeActive:
 	default:
-		return fmt.Errorf("decision.mode 非法: %q（off|shadow|active）", c.Decision.Mode)
+		return ekiterrors.Newf("decision.mode 非法: %q（off|shadow|active）", c.Decision.Mode)
 	}
 	if c.Decision.MinConfidence < 0 || c.Decision.MinConfidence > 1 {
-		return fmt.Errorf("decision.min_confidence 非法: %v（0-1 闭区间）", c.Decision.MinConfidence)
+		return ekiterrors.Newf("decision.min_confidence 非法: %v（0-1 闭区间）", c.Decision.MinConfidence)
 	}
 	if c.Decision.DecisionOn() && !c.Decision.DecisionConfigured() {
-		return fmt.Errorf("decision.mode=%s 需要 decision.base_url（System One 端点，如 Laya 自托管 http://127.0.0.1:8000）", c.Decision.DecisionMode())
+		return ekiterrors.Newf("decision.mode=%s 需要 decision.base_url（System One 端点，如 Laya 自托管 http://127.0.0.1:8000）", c.Decision.DecisionMode())
 	}
 	// 审计面（批次二百六十六）：负保留天数无意义（0=永保留是显式语义）；syslog
 	// 网络词表锁死，配错拒启动而非运行期静默不发。
 	if c.Audit.RetentionDays < 0 {
-		return fmt.Errorf("audit.retention_days 非法: %d（0=永保留，>0=按天清扫）", c.Audit.RetentionDays)
+		return ekiterrors.Newf("audit.retention_days 非法: %d（0=永保留，>0=按天清扫）", c.Audit.RetentionDays)
 	}
 	switch c.Audit.Forward.SyslogNetwork {
 	case "", "udp", "tcp":
 	default:
-		return fmt.Errorf("audit.forward.syslog_network 非法: %q（udp|tcp）", c.Audit.Forward.SyslogNetwork)
+		return ekiterrors.Newf("audit.forward.syslog_network 非法: %q（udp|tcp）", c.Audit.Forward.SyslogNetwork)
 	}
 	if c.Mode == "cluster" {
 		if c.Storage.Mode != "postgres" {
-			return fmt.Errorf("cluster 模式要求 storage.mode=postgres")
+			return ekiterrors.New("cluster 模式要求 storage.mode=postgres")
 		}
 		if c.Redis.Addr == "" {
-			return fmt.Errorf("cluster 模式要求 redis.addr（timertask Redis 后端）")
+			return ekiterrors.New("cluster 模式要求 redis.addr（timertask Redis 后端）")
 		}
 		if c.Approval.Secret == "" {
-			return fmt.Errorf("cluster 模式要求 approval.secret（HMAC 跨副本共享）")
+			return ekiterrors.New("cluster 模式要求 approval.secret（HMAC 跨副本共享）")
 		}
 		// 凭证主密钥必须显式注入且全副本一致：cluster 下 bq_credential 全副本共享，
 		// 而主密钥缺省从（PG 模式不使用的）sqlite 路径目录派生为各主机本地文件——
@@ -1144,50 +1146,50 @@ func (c *Config) validate() error {
 			keyEnv = "BQ_CREDENTIAL_KEY" // 与 normalize 缺省一致（validate 可能见于未 normalize 的手工构造配置）
 		}
 		if os.Getenv(keyEnv) == "" {
-			return fmt.Errorf("cluster 模式要求显式注入 %s（凭证主密钥，全副本必须一致）", keyEnv)
+			return ekiterrors.Newf("cluster 模式要求显式注入 %s（凭证主密钥，全副本必须一致）", keyEnv)
 		}
 	}
 	switch c.Storage.Mode {
 	case "sqlite":
 	case "postgres":
 		if c.Storage.Postgres.DSN == "" {
-			return fmt.Errorf("storage.mode=postgres 需要 storage.postgres.dsn")
+			return ekiterrors.New("storage.mode=postgres 需要 storage.postgres.dsn")
 		}
 	default:
-		return fmt.Errorf("storage.mode 非法: %q（sqlite|postgres）", c.Storage.Mode)
+		return ekiterrors.Newf("storage.mode 非法: %q（sqlite|postgres）", c.Storage.Mode)
 	}
 	// 连接池校验（2026-10-20）：0=不限，生产禁用——缺省不限就是「打满 PG
 	// max_connections → 全站 too many clients」的首日事故源。负值是书写错误。
 	// 另：空闲连接数不得 ≥ 上限（否则空闲连接白占 PG 槽位，等于变相放宽）。
 	if c.Storage.Pool.MaxOpenConns != nil && *c.Storage.Pool.MaxOpenConns <= 0 {
-		return fmt.Errorf("storage.pool.max_open_conns 非法: %d（须 > 0；0=不限连接数，生产禁用——会打满 PG max_connections）",
+		return ekiterrors.Newf("storage.pool.max_open_conns 非法: %d（须 > 0；0=不限连接数，生产禁用——会打满 PG max_connections）",
 			*c.Storage.Pool.MaxOpenConns)
 	}
 	if c.Storage.Pool.MaxIdleConns != nil && *c.Storage.Pool.MaxIdleConns < 0 {
-		return fmt.Errorf("storage.pool.max_idle_conns 非法: %d（须 ≥ 0）", *c.Storage.Pool.MaxIdleConns)
+		return ekiterrors.Newf("storage.pool.max_idle_conns 非法: %d（须 ≥ 0）", *c.Storage.Pool.MaxIdleConns)
 	}
 	if c.Storage.Pool.MaxIdleConns != nil && c.Storage.Pool.MaxOpenConns != nil &&
 		*c.Storage.Pool.MaxIdleConns > *c.Storage.Pool.MaxOpenConns {
-		return fmt.Errorf("storage.pool.max_idle_conns(%d) 不得 > max_open_conns(%d)（空闲连接白占数据库槽位）",
+		return ekiterrors.Newf("storage.pool.max_idle_conns(%d) 不得 > max_open_conns(%d)（空闲连接白占数据库槽位）",
 			*c.Storage.Pool.MaxIdleConns, *c.Storage.Pool.MaxOpenConns)
 	}
 	if c.Storage.Pool.ConnMaxLifetime < 0 {
-		return fmt.Errorf("storage.pool.conn_max_lifetime 非法: %v（须 > 0）", c.Storage.Pool.ConnMaxLifetime)
+		return ekiterrors.Newf("storage.pool.conn_max_lifetime 非法: %v（须 > 0）", c.Storage.Pool.ConnMaxLifetime)
 	}
 	// 定期评测（批次一百八十八 R6c）：enabled 时目标案例集必填、间隔须为正（applyDefaults
 	// 已补 24h 缺省——显式配 0/负是书写错误，拒载不静默）。
 	if c.EvalAuto.Enabled {
 		if c.EvalAuto.SetID == 0 {
-			return fmt.Errorf("eval_auto.enabled=true 需要 eval_auto.set_id（目标案例集 id）")
+			return ekiterrors.New("eval_auto.enabled=true 需要 eval_auto.set_id（目标案例集 id）")
 		}
 		if c.EvalAuto.Interval <= 0 {
-			return fmt.Errorf("eval_auto.interval 非法: %v（须为正时长）", c.EvalAuto.Interval)
+			return ekiterrors.Newf("eval_auto.interval 非法: %v（须为正时长）", c.EvalAuto.Interval)
 		}
 	}
 	switch c.OTel.Protocol {
 	case "", "grpc", "http":
 	default:
-		return fmt.Errorf("otel.protocol 非法: %q（grpc|http）", c.OTel.Protocol)
+		return ekiterrors.Newf("otel.protocol 非法: %q（grpc|http）", c.OTel.Protocol)
 	}
 	return nil
 }

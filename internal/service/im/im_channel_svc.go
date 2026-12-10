@@ -196,7 +196,7 @@ func (s *ImSvc) apply(ctx context.Context, fn func() error, typ, slug, operator 
 	}
 	if s.resync != nil {
 		if err := s.resync(); err != nil {
-			return fmt.Errorf("通道已保存但动态生效失败: %w", err)
+			return ekiterrors.Wrap(err, "通道已保存但动态生效失败")
 		}
 	}
 	if payload == nil {

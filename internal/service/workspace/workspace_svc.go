@@ -23,6 +23,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
 	"github.com/oekit/logx"
 	"github.com/yi-nology/goagent-kernel/protocol"
@@ -198,9 +200,9 @@ func extractStdout(out string) (string, error) {
 		if msg == "" {
 			msg = tail(seg, 160)
 		}
-		return "", fmt.Errorf("workspace: 工具失败：%s", msg)
+		return "", ekiterrors.Newf("workspace: 工具失败：%s", msg)
 	}
-	return "", fmt.Errorf("workspace: 工具返回不可解析：%s", tail(trimmed, 160))
+	return "", ekiterrors.Newf("workspace: 工具返回不可解析：%s", tail(trimmed, 160))
 }
 
 // extractCandidates 候选段序列：protocol 剥包装（structuredContent 优先 / content

@@ -36,6 +36,8 @@ import (
 	"strings"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"git.enjoye.top/enjoydream/bianque/internal/fsutil"
 	"github.com/oagentkit/runtime/procx"
 	"github.com/oekit/pkg/encoding"
@@ -99,16 +101,16 @@ func cmdInstall(args []string) error {
 	}
 	tgt.announce()
 	if *upload && tgt.Dest != "" {
-		return fmt.Errorf("--upload 仅 --api 模式适用（落盘模式本机拷贝即可）")
+		return ekiterrors.New("--upload 仅 --api 模式适用（落盘模式本机拷贝即可）")
 	}
 	if *force && tgt.API != "" {
-		return fmt.Errorf("--force 仅 --dest 落盘模式适用（API 模式已存在自动转升级，无需 --force）")
+		return ekiterrors.New("--force 仅 --dest 落盘模式适用（API 模式已存在自动转升级，无需 --force）")
 	}
 	if *expertAll && len(experts) > 0 {
-		return fmt.Errorf("--expert-all 与 --expert 互斥（全量与挑选二选一）")
+		return ekiterrors.New("--expert-all 与 --expert 互斥（全量与挑选二选一）")
 	}
 	if (len(experts) > 0 || *expertAll) && packName == "" {
-		return fmt.Errorf("--expert/--expert-all 必须与包名同用（专家在包内寻址：install <包名> --expert <目录>）")
+		return ekiterrors.New("--expert/--expert-all 必须与包名同用（专家在包内寻址：install <包名> --expert <目录>）")
 	}
 	tok, usr, pwd := resolveCreds(*token, *user, *pass)
 
@@ -157,7 +159,7 @@ func cmdInstall(args []string) error {
 		return err
 	}
 	if ver != packAPIVersion {
-		return fmt.Errorf("包 %s api_version=%d 与平台契约 %d 不兼容", name, ver, packAPIVersion)
+		return ekiterrors.Newf("包 %s api_version=%d 与平台契约 %d 不兼容", name, ver, packAPIVersion)
 	}
 	if *expertAll {
 		sums, err := packExperts(stagedPack)
@@ -165,7 +167,7 @@ func cmdInstall(args []string) error {
 			return err
 		}
 		if len(sums) == 0 {
-			return fmt.Errorf("包 %s 内无专家可装", name)
+			return ekiterrors.Newf("包 %s 内无专家可装", name)
 		}
 		for _, s := range sums {
 			experts = append(experts, s.Dir)
@@ -179,19 +181,19 @@ func cmdInstall(args []string) error {
 		if _, exists, err := apiProbePackAt(tgt.API, tok, usr, pwd, packName); err != nil {
 			return err
 		} else if exists {
-			return fmt.Errorf("整包 %s 已在位：与专家级安装互斥（slug 撞车）。只需某专家请先卸载整包再装，或对已装整包用专家级启停（插件页 toggle）", packName)
+			return ekiterrors.Newf("整包 %s 已在位：与专家级安装互斥（slug 撞车）。只需某专家请先卸载整包再装，或对已装整包用专家级启停（插件页 toggle）", packName)
 		}
 	}
 	if len(experts) > 0 && tgt.Dest != "" {
 		if _, err := os.Stat(filepath.Join(tgt.Dest, packName)); err == nil {
-			return fmt.Errorf("整包 %s 已在 %s：与专家级安装互斥（slug 撞车）。只需某专家请先移除整包目录再装", packName, tgt.Dest)
+			return ekiterrors.Newf("整包 %s 已在 %s：与专家级安装互斥（slug 撞车）。只需某专家请先移除整包目录再装", packName, tgt.Dest)
 		}
 	}
 	if len(experts) == 0 && tgt.API != "" {
 		if minis, err := apiProbePackPrefixAt(tgt.API, tok, usr, pwd, packName+"."); err != nil {
 			return err
 		} else if len(minis) > 0 {
-			return fmt.Errorf("该包的专家级迷你包已在位（%s）：与整包安装互斥（slug 撞车）。请先卸载这些迷你包再装整包；若本意是逐专家安装，改用 --expert/--expert-all", strings.Join(minis, ", "))
+			return ekiterrors.Newf("该包的专家级迷你包已在位（%s）：与整包安装互斥（slug 撞车）。请先卸载这些迷你包再装整包；若本意是逐专家安装，改用 --expert/--expert-all", strings.Join(minis, ", "))
 		}
 	}
 	if len(experts) == 0 && tgt.Dest != "" {
@@ -200,7 +202,7 @@ func cmdInstall(args []string) error {
 			for _, h := range hits {
 				names = append(names, filepath.Base(h))
 			}
-			return fmt.Errorf("该包的专家级迷你包已在位（%s）：与整包安装互斥（slug 撞车）。请先移除再装整包", strings.Join(names, ", "))
+			return ekiterrors.Newf("该包的专家级迷你包已在位（%s）：与整包安装互斥（slug 撞车）。请先移除再装整包", strings.Join(names, ", "))
 		}
 	}
 	fmt.Printf("包就绪：%s（%s，来自 %s）\n", name, packDir, hubURL)
@@ -215,12 +217,12 @@ func cmdInstall(args []string) error {
 			if tgt.API != "" {
 				if err := apiInstall(tgt.API, tok, usr, pwd, dir, dname, *upload, consent); err != nil {
 					dcleanup()
-					return fmt.Errorf("专家 %s 安装失败: %w", e, err)
+					return ekiterrors.Wrapf(err, "专家 %s 安装失败", e)
 				}
 			} else {
 				if err := destInstall(tgt.Dest, dir, dname, hubURL, *force); err != nil {
 					dcleanup()
-					return fmt.Errorf("专家 %s 落盘失败: %w", e, err)
+					return ekiterrors.Wrapf(err, "专家 %s 落盘失败", e)
 				}
 			}
 			dcleanup()
@@ -239,7 +241,7 @@ func resolveBundle(url, ref string) (string, func(), error) {
 		return url, func() {}, nil
 	}
 	if !strings.Contains(url, "://") && !strings.HasPrefix(url, "git@") {
-		return "", nil, fmt.Errorf("--url 既不是存在的本地路径也不是 URL：%q", url)
+		return "", nil, ekiterrors.Newf("--url 既不是存在的本地路径也不是 URL：%q", url)
 	}
 	tmp, err := os.MkdirTemp("", "bq-hub-*")
 	if err != nil {
@@ -268,7 +270,7 @@ func cloneGitReal(dst, url, ref string) error {
 	// SSH_AUTH_SOCK；宿主其余变量（BQ_* 凭证、内部配置）不该进 git 子进程。
 	cmd.Env = procx.ChildEnv([]string{"SSH_AUTH_SOCK", "GIT_SSH_COMMAND", "GIT_CONFIG_GLOBAL"})
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("git clone 失败: %v\n%s%s", err, out, cloneErrorHint(url))
+		return ekiterrors.Newf("git clone 失败: %v\n%s%s", err, out, cloneErrorHint(url))
 	}
 	return nil
 }
@@ -282,7 +284,7 @@ func findPackDir(bundle, pack string) (string, error) {
 				return c, nil
 			}
 		}
-		return "", fmt.Errorf("包 %s 未找到（找过 %s/{,%s}%s/pack.yaml）", pack, bundle, string(filepath.Separator), pack)
+		return "", ekiterrors.Newf("包 %s 未找到（找过 %s/{,%s}%s/pack.yaml）", pack, bundle, string(filepath.Separator), pack)
 	}
 	var found []string
 	if _, err := os.Stat(filepath.Join(bundle, "pack.yaml")); err == nil {
@@ -302,14 +304,14 @@ func findPackDir(bundle, pack string) (string, error) {
 		}
 	}
 	if len(found) == 0 {
-		return "", fmt.Errorf("%s 内未找到任何包（缺 pack.yaml）", bundle)
+		return "", ekiterrors.Newf("%s 内未找到任何包（缺 pack.yaml）", bundle)
 	}
 	if len(found) > 1 {
 		names := make([]string, 0, len(found))
 		for _, f := range found {
 			names = append(names, filepath.Base(f))
 		}
-		return "", fmt.Errorf("仓内有多个包，请用 --pack 指定其一：%s", strings.Join(names, ", "))
+		return "", ekiterrors.Newf("仓内有多个包，请用 --pack 指定其一：%s", strings.Join(names, ", "))
 	}
 	return found[0], nil
 }
@@ -326,7 +328,7 @@ func readPackMeta(packDir string) (string, string, int, error) {
 		APIVersion int    `yaml:"api_version"`
 	}
 	if err := yaml.Unmarshal(raw, &m); err != nil {
-		return "", "", 0, fmt.Errorf("pack.yaml 解析: %w", err)
+		return "", "", 0, ekiterrors.Wrap(err, "pack.yaml 解析")
 	}
 	if m.Name == "" {
 		m.Name = filepath.Base(packDir)
@@ -479,14 +481,14 @@ func buildUploadBody(packDir, name string) (*bytes.Buffer, string, error) {
 	_ = tmp.Close()
 	defer os.Remove(tmpName)
 	if err := zipDir(packDir, tmpName, name); err != nil {
-		return nil, "", fmt.Errorf("打包 zip: %w", err)
+		return nil, "", ekiterrors.Wrap(err, "打包 zip")
 	}
 	raw, err := os.ReadFile(tmpName)
 	if err != nil {
 		return nil, "", err
 	}
 	if len(raw) > 50<<20 {
-		return nil, "", fmt.Errorf("包 zip %dMB 超服务端 50MB 上限", len(raw)>>20)
+		return nil, "", ekiterrors.Newf("包 zip %dMB 超服务端 50MB 上限", len(raw)>>20)
 	}
 	body := &bytes.Buffer{}
 	mw := multipart.NewWriter(body)
@@ -520,7 +522,7 @@ func apiProbePack(client *http.Client, base, token, name string) (string, bool, 
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return "", false, fmt.Errorf("插件登记面 %d：请提供有效凭据（--token 或 --user/--pass，须 admin；亦可 BQMT_TOKEN/BQMT_USER+BQMT_PASS 常设）", resp.StatusCode)
+		return "", false, ekiterrors.Newf("插件登记面 %d：请提供有效凭据（--token 或 --user/--pass，须 admin；亦可 BQMT_TOKEN/BQMT_USER+BQMT_PASS 常设）", resp.StatusCode)
 	}
 	if resp.StatusCode/100 != 2 {
 		return "", false, &apiError{status: resp.StatusCode, body: raw}
@@ -534,7 +536,7 @@ func apiProbePack(client *http.Client, base, token, name string) (string, bool, 
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return "", false, fmt.Errorf("登记面响应解析: %w", err)
+		return "", false, ekiterrors.Wrap(err, "登记面响应解析")
 	}
 	for _, p := range out.Data.Plugins {
 		if p.Name == name {
@@ -583,7 +585,7 @@ func apiProbePackPrefixAt(apiBase, token, user, pass, prefix string) ([]string, 
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return nil, fmt.Errorf("插件登记面 %d：请提供有效凭据（--token 或 --user/--pass，须 admin；亦可 BQMT_TOKEN/BQMT_USER+BQMT_PASS 常设）", resp.StatusCode)
+		return nil, ekiterrors.Newf("插件登记面 %d：请提供有效凭据（--token 或 --user/--pass，须 admin；亦可 BQMT_TOKEN/BQMT_USER+BQMT_PASS 常设）", resp.StatusCode)
 	}
 	if resp.StatusCode/100 != 2 {
 		return nil, &apiError{status: resp.StatusCode, body: raw}
@@ -596,7 +598,7 @@ func apiProbePackPrefixAt(apiBase, token, user, pass, prefix string) ([]string, 
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, fmt.Errorf("登记面响应解析: %w", err)
+		return nil, ekiterrors.Wrap(err, "登记面响应解析")
 	}
 	var hits []string
 	for _, p := range out.Data.Plugins {
@@ -629,7 +631,7 @@ func apiLogin(base, user, pass string) (string, error) {
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 			hint = fmt.Sprintf("（用户名或口令不符；核对 --user/--pass，或改用 --token/%s）", envToken)
 		}
-		return "", fmt.Errorf("登录失败 %d: %s%s", resp.StatusCode, strings.TrimSpace(string(raw)), hint)
+		return "", ekiterrors.Newf("登录失败 %d: %s%s", resp.StatusCode, strings.TrimSpace(string(raw)), hint)
 	}
 	var out struct {
 		Data struct {
@@ -637,7 +639,7 @@ func apiLogin(base, user, pass string) (string, error) {
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil || out.Data.Token == "" {
-		return "", fmt.Errorf("登录响应无 token: %s", strings.TrimSpace(string(raw)))
+		return "", ekiterrors.Newf("登录响应无 token: %s", strings.TrimSpace(string(raw)))
 	}
 	return out.Data.Token, nil
 }
@@ -649,7 +651,7 @@ func destInstall(dest, packDir, name, srcURL string, force bool) error {
 	target := filepath.Join(dest, name)
 	if _, err := os.Stat(target); err == nil {
 		if !force {
-			return fmt.Errorf("%s 已存在（API 模式升级请走 --api；落盘覆盖请加 --force，旧版自动移入 %s）", target, filepath.Join(dest, "_trash"))
+			return ekiterrors.Newf("%s 已存在（API 模式升级请走 --api；落盘覆盖请加 --force，旧版自动移入 %s）", target, filepath.Join(dest, "_trash"))
 		}
 		trash := filepath.Join(dest, "_trash")
 		if err := os.MkdirAll(trash, 0o755); err != nil {
@@ -657,7 +659,7 @@ func destInstall(dest, packDir, name, srcURL string, force bool) error {
 		}
 		stashed := filepath.Join(trash, fmt.Sprintf("%s-%s", name, time.Now().Format("20060102-150405")))
 		if err := os.Rename(target, stashed); err != nil {
-			return fmt.Errorf("旧版移入 %s 失败: %w", stashed, err)
+			return ekiterrors.Wrapf(err, "旧版移入 %s 失败", stashed)
 		}
 		fmt.Printf("旧版已移入：%s\n", stashed)
 	}
@@ -785,7 +787,7 @@ func verifyLockAt(bundle, packDir string) error {
 		} `json:"files"`
 	}
 	if err := json.Unmarshal(raw, &lock); err != nil {
-		return fmt.Errorf("skills-lock.json 解析失败: %w", err)
+		return ekiterrors.Wrap(err, "skills-lock.json 解析失败")
 	}
 	rel, err := filepath.Rel(bundle, packDir)
 	if err != nil {
@@ -803,10 +805,10 @@ func verifyLockAt(bundle, packDir string) error {
 		}
 		data, err := os.ReadFile(filepath.Join(bundle, filepath.FromSlash(entry)))
 		if err != nil {
-			return fmt.Errorf("skills-lock 指向的文件缺失: %s", entry)
+			return ekiterrors.Newf("skills-lock 指向的文件缺失: %s", entry)
 		}
 		if encoding.Sha256Hex(data) != meta.SHA256 {
-			return fmt.Errorf("skills-lock 漂移: %s（sha256 不符——远端与锁不一致，拒装；确认 hub 侧 seed-sync 刷新后重试）", entry)
+			return ekiterrors.Newf("skills-lock 漂移: %s（sha256 不符——远端与锁不一致，拒装；确认 hub 侧 seed-sync 刷新后重试）", entry)
 		}
 		checked++
 	}

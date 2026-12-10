@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
@@ -83,7 +85,7 @@ func (s *TitleSvc) Generate(ctx context.Context, sess *model.Session) error {
 		return nil
 	}
 	if s.auxBudget != nil && !s.auxBudget.Allow(titleModelSlug) {
-		return fmt.Errorf("标题生成辅助调用预算耗尽（每小时上限 %d 次），本轮跳过", s.auxBudget.Limit())
+		return ekiterrors.Newf("标题生成辅助调用预算耗尽（每小时上限 %d 次），本轮跳过", s.auxBudget.Limit())
 	}
 	title, err := s.llmTitle(ctx, sess)
 	if err != nil {
@@ -109,7 +111,7 @@ func (s *TitleSvc) llmTitle(ctx context.Context, sess *model.Session) (string, e
 	defer cancel()
 	resp, err := mdl.Generate(gctx, []*schema.Message{{Role: schema.User, Content: tpl}})
 	if err != nil {
-		return "", fmt.Errorf("标题生成 LLM 调用失败: %w", err)
+		return "", ekiterrors.Wrap(err, "标题生成 LLM 调用失败")
 	}
 	return sanitizeTitle(resp.Content), nil
 }

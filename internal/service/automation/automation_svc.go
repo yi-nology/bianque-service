@@ -3,10 +3,11 @@ package automation
 import (
 	"context"
 	"fmt"
-	ekiterrors "github.com/oekit/pkg/errors"
 	"maps"
 	"strings"
 	"time"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/oekit/timertask"
 	"gorm.io/gorm"
@@ -249,7 +250,7 @@ func (s *AutomationSvc) Create(ctx context.Context, a *model.Automation, v ident
 		// 未挂——NULL 锚点规则两头都接不到，只能静默休眠到重启/编辑（注释承诺的
 		// 「兜底周期性重试」对该路径不成立）。回滚建规让调用方拿到明确错误，重试即可。
 		_, _ = repo.DeleteAutomation(ctx, s.db, a.ID)
-		return nil, fmt.Errorf("首拍预约失败，规则未创建（可重试）: %w", err)
+		return nil, ekiterrors.Wrap(err, "首拍预约失败，规则未创建（可重试）")
 	}
 	s.emitAudit(ctx, eventbus.EventAutomationCreated, a, map[string]any{"operator": v.Identity})
 	return a, nil
@@ -417,7 +418,7 @@ func (s *AutomationSvc) SetEnabled(ctx context.Context, id string, enabled bool,
 		if a.Status == model.AutomationStatusActive {
 			// 已 active：幂等重挂预约（现有 armTask 幂等,同锚点重复预约无副作用）。
 			if err := s.scheduleNext(ctx, a, time.Now(), false); err != nil {
-				return a, fmt.Errorf("重挂预约失败，请稍后重试: %w", err)
+				return a, ekiterrors.Wrap(err, "重挂预约失败，请稍后重试")
 			}
 		} else {
 			// paused/failed → active（CAS 带 from 谓词）。
@@ -453,7 +454,7 @@ func (s *AutomationSvc) SetEnabled(ctx context.Context, id string, enabled bool,
 	if enabled && a.Status == model.AutomationStatusActive && a.NextRunAt == nil {
 		if err := s.scheduleNext(ctx, a, time.Now(), false); err != nil {
 			s.errorf("自动化启用预约失败: id=%s err=%v", id, err)
-			return a, fmt.Errorf("已启用但排期预约失败，请稍后重试: %w", err)
+			return a, ekiterrors.Wrap(err, "已启用但排期预约失败，请稍后重试")
 		}
 		a, _ = repo.GetAutomation(ctx, s.db, id)
 	}

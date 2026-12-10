@@ -193,13 +193,13 @@ func (q *Queue) Register(kind string, h Handler) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if q.started {
-		return fmt.Errorf("effects: 队列已启动，不能再注册执行器: %q", kind)
+		return ekierrors.Newf("effects: 队列已启动，不能再注册执行器: %q", kind)
 	}
 	if _, dup := q.handlers[kind]; dup {
-		return fmt.Errorf("effects: 该类副作用已有执行器: %q", kind)
+		return ekierrors.Newf("effects: 该类副作用已有执行器: %q", kind)
 	}
 	if spec.Concurrency < 1 {
-		return fmt.Errorf("effects: 规格并发非法: kind=%q concurrency=%d", kind, spec.Concurrency)
+		return ekierrors.Newf("effects: 规格并发非法: kind=%q concurrency=%d", kind, spec.Concurrency)
 	}
 	q.handlers[kind] = h
 	return nil
@@ -299,7 +299,7 @@ func (q *Queue) Enqueue(ctx context.Context, kind, key string, payload any) erro
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return fmt.Errorf("effects: 载荷序列化失败: %w", err)
+		return ekierrors.Wrap(err, "effects: 载荷序列化失败")
 	}
 	return repo.EnqueueEffect(ctx, q.db, kind, key, string(body))
 }
@@ -506,7 +506,7 @@ func (q *Queue) stateWrite(kind, key string, err error) {
 func safeCall(ctx context.Context, h Handler, e Effect) (err error) {
 	defer func() {
 		if perr := ekierrors.Recovered(recover()); perr != nil {
-			err = fmt.Errorf("effects: handler panic: %w", perr)
+			err = ekierrors.Wrap(perr, "effects: handler panic")
 		}
 	}()
 	return h(ctx, e)

@@ -11,8 +11,9 @@ package scheduler
 
 import (
 	"context"
-	"fmt"
 	"strings"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -32,18 +33,18 @@ type AskUserFn = func(ctx context.Context, sessionID, question, assumption strin
 // 终态映射回答案/结局。会话不存在/闸门未装=报错（工具面 fail 回包，LLM 可读）。
 func (s *Scheduler) AskUserBySession(ctx context.Context, sessionID, question, assumption string, options []string) (string, string, error) {
 	if s.d().Gate == nil {
-		return "", "", fmt.Errorf("审批闸门未装配，提问不可挂起")
+		return "", "", ekiterrors.New("审批闸门未装配，提问不可挂起")
 	}
 	question = strings.TrimSpace(question)
 	if question == "" {
-		return "", "", fmt.Errorf("question 不能为空")
+		return "", "", ekiterrors.New("question 不能为空")
 	}
 	if len(options) > askUserMaxOptions {
 		options = options[:askUserMaxOptions]
 	}
 	sess, err := repo.GetSession(ctx, s.d().DB, sessionID)
 	if err != nil {
-		return "", "", fmt.Errorf("提问无法归属会话 %s: %w", sessionID, err)
+		return "", "", ekiterrors.Wrapf(err, "提问无法归属会话 %s", sessionID)
 	}
 	approvalID, err := s.d().Gate.AskUserSubmit(ctx, sess, 0, question, options, strings.TrimSpace(assumption))
 	if err != nil {

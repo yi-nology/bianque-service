@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"gopkg.in/yaml.v3"
 
 	clarify "github.com/oagentkit/agent/clarify"
@@ -251,7 +253,7 @@ func (t *RoutingTable) SymptomsHit(slug, lowerInput string) bool {
 func LoadRoutingTable(data []byte, reg *Registry) (*RoutingTable, error) {
 	var tbl RoutingTable
 	if err := yaml.Unmarshal(data, &tbl); err != nil {
-		return nil, fmt.Errorf("路由表解析失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "路由表解析失败")
 	}
 	return ValidateAndBuild(&tbl, reg, nil, nil)
 }
@@ -273,7 +275,7 @@ func ValidateAndBuild(tbl *RoutingTable, reg *Registry, groups []string, dgs *di
 		}
 	}
 	if allow == nil {
-		return nil, fmt.Errorf("路由表校验失败: 注册表缺少 layer=primary 的调度主节点")
+		return nil, ekiterrors.New("路由表校验失败: 注册表缺少 layer=primary 的调度主节点")
 	}
 
 	// 组合法性清单（平台化：数据化到 _shared/agents.yaml，新包可扩组；nil=内置默认）。
@@ -309,7 +311,7 @@ func ValidateAndBuild(tbl *RoutingTable, reg *Registry, groups []string, dgs *di
 	for slug := range tbl.bySlug {
 		tail := RouteTail(slug)
 		if prev, hit := tails[tail]; hit {
-			return nil, fmt.Errorf("路由表校验失败: LLM 路由名冲突 %q（%s / %s）", tail, prev, slug)
+			return nil, ekiterrors.Newf("路由表校验失败: LLM 路由名冲突 %q（%s / %s）", tail, prev, slug)
 		}
 		tails[tail] = slug
 	}
@@ -331,41 +333,41 @@ func validateRouteEntries(tbl *RoutingTable, reg *Registry, allow map[string]str
 	for _, e := range tbl.Agents {
 		rank, ok := priorityRank[e.RoutePriority]
 		if !ok {
-			return fmt.Errorf("路由表校验失败: %s 优先级非法 %q（P0-P6）", e.Slug, e.RoutePriority)
+			return ekiterrors.Newf("路由表校验失败: %s 优先级非法 %q（P0-P6）", e.Slug, e.RoutePriority)
 		}
 		if _, dup := tbl.bySlug[e.Slug]; dup {
-			return fmt.Errorf("路由表校验失败: 条目重复 %s", e.Slug)
+			return ekiterrors.Newf("路由表校验失败: 条目重复 %s", e.Slug)
 		}
 		def, registered := reg.Get(e.Slug)
 		if !registered {
-			return fmt.Errorf("路由表校验失败: 悬空路由目标 %s（未在 defs 注册，先完成三步之①）", e.Slug)
+			return ekiterrors.Newf("路由表校验失败: 悬空路由目标 %s（未在 defs 注册，先完成三步之①）", e.Slug)
 		}
 		if _, ok := allow[e.Slug]; !ok {
-			return fmt.Errorf("路由表校验失败: 目标 %s 不在调度主节点 allow 边（登记后须开权限，三步之③）", e.Slug)
+			return ekiterrors.Newf("路由表校验失败: 目标 %s 不在调度主节点 allow 边（登记后须开权限，三步之③）", e.Slug)
 		}
 		if rank <= 5 && def.Kind == KindStub {
-			return fmt.Errorf("路由表校验失败: P0-P5 不得路由 stub 专家: %s（kind=stub）", e.Slug)
+			return ekiterrors.Newf("路由表校验失败: P0-P5 不得路由 stub 专家: %s（kind=stub）", e.Slug)
 		}
 		if e.RoutePriority == "P0" && !def.Locked() {
-			return fmt.Errorf("路由表校验失败: P0 红线条目 %s 必须声明 pluggable: false（安全红线不插拔）", e.Slug)
+			return ekiterrors.Newf("路由表校验失败: P0 红线条目 %s 必须声明 pluggable: false（安全红线不插拔）", e.Slug)
 		}
 		if e.RouteGroup == "" {
 			e.RouteGroup = "-" // 流程层条目可不分组（规范：flow 层 route_group "-"）
 		}
 		if !groupSet[e.RouteGroup] {
-			return fmt.Errorf("路由表校验失败: %s route_group 非法 %q（合法清单见 _shared/agents.yaml route_groups）", e.Slug, e.RouteGroup)
+			return ekiterrors.Newf("路由表校验失败: %s route_group 非法 %q（合法清单见 _shared/agents.yaml route_groups）", e.Slug, e.RouteGroup)
 		}
 		if rank == 6 {
 			for _, kw := range e.RouteKeywords {
 				if slices.Contains(bareWords, strings.ToLower(kw)) {
-					return fmt.Errorf("路由表校验失败: P6 条目 %s route_keywords 含裸泛词 %q（须复合限定，如 磁盘满>磁盘）", e.Slug, kw)
+					return ekiterrors.Newf("路由表校验失败: P6 条目 %s route_keywords 含裸泛词 %q（须复合限定，如 磁盘满>磁盘）", e.Slug, kw)
 				}
 			}
 		}
 		if rank <= 5 {
 			for _, kw := range e.RouteKeywords {
 				if prev, hit := kwOwner[kw]; hit && prev != e.Slug && !disambigKw[kw] {
-					return fmt.Errorf("路由表校验失败: 关键词 %q 在 P0-P5 重叠（%s / %s）且无同名消歧规则（规范：重叠必须补充消歧）", kw, prev, e.Slug)
+					return ekiterrors.Newf("路由表校验失败: 关键词 %q 在 P0-P5 重叠（%s / %s）且无同名消歧规则（规范：重叠必须补充消歧）", kw, prev, e.Slug)
 				} else if !hit {
 					kwOwner[kw] = e.Slug
 				}
@@ -378,7 +380,7 @@ func validateRouteEntries(tbl *RoutingTable, reg *Registry, allow map[string]str
 	}
 	for _, p := range []string{"P0", "P1", "P2", "P3", "P4"} {
 		if !covered[p] {
-			return fmt.Errorf("路由表校验失败: %s 层无任何路由条目（校验矩阵：每级有覆盖）", p)
+			return ekiterrors.Newf("路由表校验失败: %s 层无任何路由条目（校验矩阵：每级有覆盖）", p)
 		}
 	}
 	return nil
@@ -389,14 +391,14 @@ func validateRouteEntries(tbl *RoutingTable, reg *Registry, allow map[string]str
 func validateDisambiguation(tbl *RoutingTable, reg *Registry, allow map[string]struct{}) error {
 	for di, d := range tbl.Disambiguation {
 		if len(d.Rules) == 0 {
-			return fmt.Errorf("路由表校验失败: 消歧规则 %q 无 context 规则", d.Keyword)
+			return ekiterrors.Newf("路由表校验失败: 消歧规则 %q 无 context 规则", d.Keyword)
 		}
 		hasFallback := false
 		for ci, c := range d.Rules {
 			if c.ContextFromSymptoms != "" {
 				src, ok := tbl.bySlug[c.ContextFromSymptoms]
 				if !ok {
-					return fmt.Errorf("路由表校验失败: 消歧规则 %q 派生源 %s 不在路由表（context_from_symptoms 须指向已登记条目）", d.Keyword, c.ContextFromSymptoms)
+					return ekiterrors.Newf("路由表校验失败: 消歧规则 %q 派生源 %s 不在路由表（context_from_symptoms 须指向已登记条目）", d.Keyword, c.ContextFromSymptoms)
 				}
 				// 派生 = 派生源 symptoms + route_keywords，追加在显式词之后（显式词作 extras 补充）。
 				merged := slices.Clone(c.Context)
@@ -410,22 +412,22 @@ func validateDisambiguation(tbl *RoutingTable, reg *Registry, allow map[string]s
 			}
 			if c.Action == "clarify" {
 				if c.Note == "" {
-					return fmt.Errorf("路由表校验失败: 消歧规则 %q 的 clarify 分支缺 note（澄清话术）", d.Keyword)
+					return ekiterrors.Newf("路由表校验失败: 消歧规则 %q 的 clarify 分支缺 note（澄清话术）", d.Keyword)
 				}
 				continue
 			}
 			if c.Target == "" {
-				return fmt.Errorf("路由表校验失败: 消歧规则 %q 存在无 target 且非 clarify 的分支", d.Keyword)
+				return ekiterrors.Newf("路由表校验失败: 消歧规则 %q 存在无 target 且非 clarify 的分支", d.Keyword)
 			}
 			if _, ok := reg.Get(c.Target); !ok {
-				return fmt.Errorf("路由表校验失败: 消歧规则 %q 悬空目标 %s", d.Keyword, c.Target)
+				return ekiterrors.Newf("路由表校验失败: 消歧规则 %q 悬空目标 %s", d.Keyword, c.Target)
 			}
 			if _, ok := allow[c.Target]; !ok {
-				return fmt.Errorf("路由表校验失败: 消歧规则 %q 目标 %s 不在调度主节点 allow 边", d.Keyword, c.Target)
+				return ekiterrors.Newf("路由表校验失败: 消歧规则 %q 目标 %s 不在调度主节点 allow 边", d.Keyword, c.Target)
 			}
 		}
 		if !hasFallback {
-			return fmt.Errorf("路由表校验失败: 消歧规则 %q 缺 context:\"*\" 兜底（校验矩阵：消歧有兜底）", d.Keyword)
+			return ekiterrors.Newf("路由表校验失败: 消歧规则 %q 缺 context:\"*\" 兜底（校验矩阵：消歧有兜底）", d.Keyword)
 		}
 	}
 	return nil
@@ -437,20 +439,20 @@ func validateDisambiguation(tbl *RoutingTable, reg *Registry, allow map[string]s
 func validateHardRules(tbl *RoutingTable, reg *Registry, allow map[string]struct{}) error {
 	for _, hr := range tbl.HardRules {
 		if len(hr.Keywords) == 0 && len(hr.BoundaryKeywords) == 0 {
-			return fmt.Errorf("路由表校验失败: 硬规则 %q 无任何命中词（keywords/boundary_keywords 至少一项）", hr.Reason)
+			return ekiterrors.Newf("路由表校验失败: 硬规则 %q 无任何命中词（keywords/boundary_keywords 至少一项）", hr.Reason)
 		}
 		if _, ok := priorityRank[hr.Priority]; !ok {
-			return fmt.Errorf("路由表校验失败: 硬规则 %q 优先级非法 %q（P0-P6）", hr.Reason, hr.Priority)
+			return ekiterrors.Newf("路由表校验失败: 硬规则 %q 优先级非法 %q（P0-P6）", hr.Reason, hr.Priority)
 		}
 		def, registered := reg.Get(hr.Target)
 		if !registered {
-			return fmt.Errorf("路由表校验失败: 硬规则悬空目标 %s", hr.Target)
+			return ekiterrors.Newf("路由表校验失败: 硬规则悬空目标 %s", hr.Target)
 		}
 		if def.Kind == KindStub {
-			return fmt.Errorf("路由表校验失败: 硬规则不得路由 stub 专家: %s", hr.Target)
+			return ekiterrors.Newf("路由表校验失败: 硬规则不得路由 stub 专家: %s", hr.Target)
 		}
 		if _, ok := allow[hr.Target]; !ok {
-			return fmt.Errorf("路由表校验失败: 硬规则目标 %s 不在调度主节点 allow 边", hr.Target)
+			return ekiterrors.Newf("路由表校验失败: 硬规则目标 %s 不在调度主节点 allow 边", hr.Target)
 		}
 	}
 	return nil
@@ -463,13 +465,13 @@ func validateHardRules(tbl *RoutingTable, reg *Registry, allow map[string]struct
 // 失误但可运行；路由优先级不变，反问只发生在故障链/方案意图场景）。
 func validateTermMap(tbl *RoutingTable, reg *Registry, dgs *diagSink) error {
 	if err := clarify.Validate(tbl.TermMap); err != nil {
-		return fmt.Errorf("路由表校验失败: %w", err)
+		return ekiterrors.Wrap(err, "路由表校验失败")
 	}
 	for i := range tbl.TermMap {
 		e := &tbl.TermMap[i]
 		if e.Domain != "" {
 			if _, ok := reg.Get(e.Domain); !ok {
-				return fmt.Errorf("路由表校验失败: term_map %q domain 悬空 %s（须为已注册 slug）", e.Word, e.Domain)
+				return ekiterrors.Newf("路由表校验失败: term_map %q domain 悬空 %s（须为已注册 slug）", e.Word, e.Domain)
 			}
 		}
 		if e.Vague {
@@ -520,25 +522,25 @@ func (t *RoutingTable) WithExtraEntries(extra []*RouteEntry) (*RoutingTable, []s
 	seen := map[string]bool{}
 	for _, e := range extra {
 		if e.Slug == "" || e.RoutePriority == "" {
-			return nil, nil, fmt.Errorf("追加路由条目缺 slug/route_priority: %s", e.Slug)
+			return nil, nil, ekiterrors.Newf("追加路由条目缺 slug/route_priority: %s", e.Slug)
 		}
 		if !ValidRoutePriority(e.RoutePriority) {
-			return nil, nil, fmt.Errorf("追加条目 %s 优先级非法: %q", e.Slug, e.RoutePriority)
+			return nil, nil, ekiterrors.Newf("追加条目 %s 优先级非法: %q", e.Slug, e.RoutePriority)
 		}
 		if _, dup := t.bySlug[e.Slug]; dup || seen[e.Slug] {
-			return nil, nil, fmt.Errorf("路由条目 slug 冲突: %s", e.Slug)
+			return nil, nil, ekiterrors.Newf("路由条目 slug 冲突: %s", e.Slug)
 		}
 		seen[e.Slug] = true
 		for _, kw := range append(slices.Clone(e.RouteKeywords), e.Symptoms...) {
 			if e.RoutePriority == "P6" && slices.Contains(bareWords, strings.ToLower(kw)) {
-				return nil, nil, fmt.Errorf("追加条目 %s 的 P6 关键词 %q 是裸泛词（须复合限定）", e.Slug, kw)
+				return nil, nil, ekiterrors.Newf("追加条目 %s 的 P6 关键词 %q 是裸泛词（须复合限定）", e.Slug, kw)
 			}
 			for _, ex := range working {
 				if !kwInEntry(ex, kw) {
 					continue
 				}
 				if ex.RoutePriority == e.RoutePriority {
-					return nil, nil, fmt.Errorf("关键词/症状 %q 在 %s 与 %s 同优先级 %s 重复（真歧义，拒绝入表）", kw, ex.Slug, e.Slug, e.RoutePriority)
+					return nil, nil, ekiterrors.Newf("关键词/症状 %q 在 %s 与 %s 同优先级 %s 重复（真歧义，拒绝入表）", kw, ex.Slug, e.Slug, e.RoutePriority)
 				}
 				warns = append(warns, fmt.Sprintf("关键词/症状 %q 跨层重复（%s@%s 与 %s@%s），高优先级胜出", kw, ex.Slug, ex.RoutePriority, e.Slug, e.RoutePriority))
 			}
@@ -561,7 +563,7 @@ func (t *RoutingTable) WithExtraEntries(extra []*RouteEntry) (*RoutingTable, []s
 		out.bySlug[e.Slug] = e
 		tail := RouteTail(e.Slug)
 		if prev, hit := tails[tail]; hit {
-			return nil, nil, fmt.Errorf("LLM 路由名冲突 %q（%s / %s）", tail, prev, e.Slug)
+			return nil, nil, ekiterrors.Newf("LLM 路由名冲突 %q（%s / %s）", tail, prev, e.Slug)
 		}
 		tails[tail] = e.Slug
 	}

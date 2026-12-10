@@ -10,6 +10,8 @@ import (
 	"flag"
 	"fmt"
 	"sort"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 )
 
 // updateAction 单包更新计划行。
@@ -187,7 +189,7 @@ func cmdUpdate(args []string) error {
 	}
 	fmt.Printf("完成：升级 %d / 失败 %d / 跳过 %d。\n", len(acts)-failed, failed, len(skips))
 	if failed > 0 {
-		return fmt.Errorf("%d 个包升级失败（其余已生效）", failed)
+		return ekiterrors.Newf("%d 个包升级失败（其余已生效）", failed)
 	}
 	return nil
 }

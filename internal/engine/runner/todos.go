@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
 )
@@ -125,14 +127,14 @@ func (t *todoWriteTool) InvokableRun(ctx context.Context, argsIn string, _ ...to
 		Todos []Todo `json:"todos"`
 	}
 	if err := json.Unmarshal([]byte(argsIn), &parsed); err != nil {
-		return "", fmt.Errorf("todos 参数须为数组: %w", err)
+		return "", ekiterrors.Wrap(err, "todos 参数须为数组")
 	}
 	for i, td := range parsed.Todos {
 		if strings.TrimSpace(td.Content) == "" {
-			return "", fmt.Errorf("todos[%d].content 不能为空", i)
+			return "", ekiterrors.Newf("todos[%d].content 不能为空", i)
 		}
 		if !validTodoStatus(td.Status) {
-			return "", fmt.Errorf("todos[%d].status 非法: %q（pending|in_progress|done）", i, td.Status)
+			return "", ekiterrors.Newf("todos[%d].status 非法: %q（pending|in_progress|done）", i, td.Status)
 		}
 	}
 	out := t.store.Replace(t.sessionID, parsed.Todos)

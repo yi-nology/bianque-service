@@ -2,7 +2,6 @@ package errcode_test
 
 import (
 	"errors"
-	"fmt"
 	"testing"
 
 	ekiterrors "github.com/oekit/pkg/errors"
@@ -57,7 +56,7 @@ func TestNewWithDataAndAs(t *testing.T) {
 		t.Fatal("expected Data to be set by WithData")
 	}
 
-	wrapped := fmt.Errorf("handler wrap: %w", ce)
+	wrapped := ekiterrors.Wrapf(ce, "handler wrap")
 	got, ok := errcode.As(wrapped)
 	if !ok || got != ce {
 		t.Fatalf("As(wrapped) = (%v, %v), want (%v, true)", got, ok, ce)
@@ -207,7 +206,7 @@ func TestFromBizErrorMapping(t *testing.T) {
 func TestFromBizErrorPreservesCodedErrorAndUnwrapChain(t *testing.T) {
 	// 1. 已经是 CodedError：原样透传，不覆盖业务码
 	origCE := errcode.New(errcode.SessionNotFound, 404, "会话不存在")
-	wrappedCE := fmt.Errorf("outer: %w", origCE)
+	wrappedCE := ekiterrors.Wrapf(origCE, "outer")
 	if got := errcode.FromBizError(wrappedCE); got != origCE {
 		t.Fatalf("FromBizError(wrapped CodedError) = %v, want %v", got, origCE)
 	}
@@ -215,7 +214,7 @@ func TestFromBizErrorPreservesCodedErrorAndUnwrapChain(t *testing.T) {
 	// 2. WrapBizErrorWithStatus 带底层 sentinel：Unwrap 链完整保留
 	sentinel := errors.New("upstream timeout")
 	biz := ekiterrors.WrapBizErrorWithStatus(503, 503, "上游超时", sentinel)
-	wrappedBiz := fmt.Errorf("svc call: %w", biz)
+	wrappedBiz := ekiterrors.Wrapf(biz, "svc call")
 	got := errcode.FromBizError(wrappedBiz)
 	if got == nil {
 		t.Fatal("FromBizError(wrappedBiz) = nil")

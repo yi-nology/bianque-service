@@ -44,7 +44,7 @@ func queueAdmission(queued int) scheduling.Decision {
 // 本函数按 session_id 定点写会话，不按 team_id 过滤读面，故服务层不做归属判定。
 func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, takeover bool, v identity.Viewer, fileIDs ...string) (*model.Session, bool, error) {
 	if text == "" {
-		return nil, false, fmt.Errorf("text 必填")
+		return nil, false, ekiterrors.New("text 必填")
 	}
 	if len(text) > MaxInputLen {
 		return nil, false, ekiterrors.NewBadRequestError(fmt.Sprintf("text 超长（>%d 字节），请精简后重试", MaxInputLen))

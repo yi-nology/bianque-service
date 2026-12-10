@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/policyver"
 	"github.com/oekit/authx/uidgen"
@@ -51,7 +53,7 @@ func UpdateSessionStatus(ctx context.Context, db *gorm.DB, sessionID, from, to s
 func TransitionSessionStatus(ctx context.Context, db *gorm.DB, sessionID, to string, froms ...string) (bool, error) {
 	for _, from := range froms {
 		if !model.CanTransitionSession(from, to) {
-			return false, fmt.Errorf("非法会话状态迁移 %q→%q（session=%s）——见 model.SessionTransitions 白名单", from, to, sessionID)
+			return false, ekiterrors.Newf("非法会话状态迁移 %q→%q（session=%s）——见 model.SessionTransitions 白名单", from, to, sessionID)
 		}
 	}
 	q := db.WithContext(ctx).Model(&model.Session{}).Where("session_id = ?", sessionID)
@@ -513,7 +515,7 @@ func EncodeSessionCursor(c SessionCursor) string {
 func DecodeSessionCursor(s string) (SessionCursor, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(s)
 	if err != nil {
-		return SessionCursor{}, fmt.Errorf("游标不是合法 base64url: %w", err)
+		return SessionCursor{}, ekiterrors.Wrap(err, "游标不是合法 base64url")
 	}
 	parts := strings.SplitN(string(raw), "|", 2)
 	if len(parts) != 2 {
@@ -521,11 +523,11 @@ func DecodeSessionCursor(s string) (SessionCursor, error) {
 	}
 	ts, err := time.Parse(time.RFC3339Nano, parts[0])
 	if err != nil {
-		return SessionCursor{}, fmt.Errorf("游标时间段不可解析: %w", err)
+		return SessionCursor{}, ekiterrors.Wrap(err, "游标时间段不可解析")
 	}
 	id, err := strconv.ParseUint(parts[1], 10, 64)
 	if err != nil {
-		return SessionCursor{}, fmt.Errorf("游标 id 段非数字: %w", err)
+		return SessionCursor{}, ekiterrors.Wrap(err, "游标 id 段非数字")
 	}
 	return SessionCursor{UpdatedAt: ts, ID: id}, nil
 }

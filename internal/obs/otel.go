@@ -5,8 +5,9 @@ package obs
 
 import (
 	"context"
-	"fmt"
 	"net/url"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
@@ -105,7 +106,7 @@ func InitOTel(ctx context.Context, c conf.OTelConfig) (func(context.Context) err
 func httpExporterOpts(c conf.OTelConfig) ([]otlptracehttp.Option, error) {
 	u, err := url.Parse(c.Endpoint)
 	if err != nil || u.Host == "" {
-		return nil, fmt.Errorf("otel.endpoint 非法（http 形态须完整 URL）: %q", c.Endpoint)
+		return nil, ekiterrors.Newf("otel.endpoint 非法（http 形态须完整 URL）: %q", c.Endpoint)
 	}
 	path := u.Path
 	if path == "" {

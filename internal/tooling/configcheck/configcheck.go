@@ -32,6 +32,8 @@ import (
 	"path/filepath"
 	"sort"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 )
 
@@ -112,7 +114,7 @@ func etcConfigs() ([]string, error) {
 	}
 	sort.Strings(matches)
 	if len(matches) == 0 {
-		return nil, fmt.Errorf("etc/ 下没找到配置文件（当前目录 %s 及其上级都没有 etc/）", mustCwd())
+		return nil, ekiterrors.Newf("etc/ 下没找到配置文件（当前目录 %s 及其上级都没有 etc/）", mustCwd())
 	}
 	return matches, nil
 }

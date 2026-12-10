@@ -2,10 +2,11 @@ package wfengine
 
 import (
 	"context"
-	"fmt"
 	"regexp"
 	"sort"
 	"strings"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/yi-nology/goagent-runtime/workflow"
 
@@ -18,7 +19,7 @@ import (
 // 「尽力而为」的降级图。node ID 原样保留（v3 ID 即稳定身份）。
 func Compile(def agents.ChainDef, deps Deps) (*workflow.Graph, error) {
 	if ok, why := ReadOnly(def); !ok {
-		return nil, fmt.Errorf("wfengine: 工作流 %q 不在只读子集：%s", def.Slug, why)
+		return nil, ekiterrors.Newf("wfengine: 工作流 %q 不在只读子集：%s", def.Slug, why)
 	}
 	b := newBuilder(def.Graph, deps)
 	if err := b.build(); err != nil {
@@ -26,7 +27,7 @@ func Compile(def agents.ChainDef, deps Deps) (*workflow.Graph, error) {
 	}
 	g, err := workflow.NewGraph(b.nodes...)
 	if err != nil {
-		return nil, fmt.Errorf("wfengine: 编译图失败（工作流 %q）: %w", def.Slug, err)
+		return nil, ekiterrors.Wrapf(err, "wfengine: 编译图失败（工作流 %q）", def.Slug)
 	}
 	return g, nil
 }
@@ -78,7 +79,7 @@ func (b *builder) build() error {
 		case agents.GraphNodeCondition:
 			node, err = b.conditionNode(n)
 		default:
-			err = fmt.Errorf("wfengine: 节点 %s 类型 %q 不在只读子集", n.ID, n.GraphNodeType())
+			err = ekiterrors.Newf("wfengine: 节点 %s 类型 %q 不在只读子集", n.ID, n.GraphNodeType())
 		}
 		if err != nil {
 			return err
@@ -133,7 +134,7 @@ func (b *builder) ancestorBindings(target string) (map[string]workflow.Binding, 
 	for _, id := range anc {
 		field := outputField(b.byID[id].GraphNodeType())
 		if field == "" {
-			return nil, fmt.Errorf("wfengine: 节点 %s 的祖先 %s 类型无输出字段", target, id)
+			return nil, ekiterrors.Newf("wfengine: 节点 %s 的祖先 %s 类型无输出字段", target, id)
 		}
 		out[id] = workflow.Binding{
 			From:     workflow.Ref{Node: id, Field: field},
@@ -205,7 +206,7 @@ func (b *builder) edgeActive(ctx context.Context, e agents.GraphEdge, in workflo
 	if b.byID[e.From].GraphNodeType() == agents.GraphNodeCondition {
 		port, err := v.AsString()
 		if err != nil {
-			return false, fmt.Errorf("wfengine: 条件节点 %s 的 port 输出类型异常: %w", e.From, err)
+			return false, ekiterrors.Wrapf(err, "wfengine: 条件节点 %s 的 port 输出类型异常", e.From)
 		}
 		want := e.Port
 		if want == "" {
@@ -231,10 +232,10 @@ func (b *builder) edgeActive(ctx context.Context, e agents.GraphEdge, in workflo
 // 只收渲染后的 prompt；continue-on-error 缺省吸收失败为降级空产出。
 func (b *builder) agentNode(n agents.GraphNode) (workflow.Node, error) {
 	if n.Agent == "" {
-		return workflow.Node{}, fmt.Errorf("wfengine: agent 节点 %s 缺专家 slug", n.ID)
+		return workflow.Node{}, ekiterrors.Newf("wfengine: agent 节点 %s 缺专家 slug", n.ID)
 	}
 	if strings.TrimSpace(n.Instruction) == "" {
-		return workflow.Node{}, fmt.Errorf("wfengine: agent 节点 %s 缺 instruction（M1 不支持技能钉扎/空指令）", n.ID)
+		return workflow.Node{}, ekiterrors.Newf("wfengine: agent 节点 %s 缺 instruction（M1 不支持技能钉扎/空指令）", n.ID)
 	}
 	opts, err := b.baseOpts(n)
 	if err != nil {
@@ -253,7 +254,7 @@ func (b *builder) agentNode(n agents.GraphNode) (workflow.Node, error) {
 		},
 		func(ctx context.Context, prompt string) (string, error) {
 			if deps.Agent == nil {
-				return "", fmt.Errorf("wfengine: 未注入 Agent 执行体（节点 %s）", n.ID)
+				return "", ekiterrors.Newf("wfengine: 未注入 Agent 执行体（节点 %s）", n.ID)
 			}
 			res, err := deps.Agent(ctx, n.ID, slug, prompt)
 			if err != nil {
@@ -273,7 +274,7 @@ func (b *builder) agentNode(n agents.GraphNode) (workflow.Node, error) {
 // 各顶层字段（基础类型保真）。continue-on-error 缺省吸收失败为降级空产出。
 func (b *builder) toolNode(n agents.GraphNode) (workflow.Node, error) {
 	if n.Tool == "" {
-		return workflow.Node{}, fmt.Errorf("wfengine: tool 节点 %s 缺工具名", n.ID)
+		return workflow.Node{}, ekiterrors.Newf("wfengine: tool 节点 %s 缺工具名", n.ID)
 	}
 	opts, err := b.baseOpts(n)
 	if err != nil {
@@ -285,7 +286,7 @@ func (b *builder) toolNode(n agents.GraphNode) (workflow.Node, error) {
 	deps := b.deps
 	return workflow.ScriptNode(n.ID, func(ctx context.Context, in workflow.Input) (workflow.Values, error) {
 		if deps.Tool == nil {
-			return nil, fmt.Errorf("wfengine: 未注入 Tool 执行体（节点 %s）", n.ID)
+			return nil, ekiterrors.Newf("wfengine: 未注入 Tool 执行体（节点 %s）", n.ID)
 		}
 		rendered := renderArgs(args, in)
 		if deps.RenderArgs != nil {
@@ -315,7 +316,7 @@ func (b *builder) conditionNode(n agents.GraphNode) (workflow.Node, error) {
 	deps := b.deps
 	return workflow.ScriptNode(n.ID, func(ctx context.Context, in workflow.Input) (workflow.Values, error) {
 		if deps.Cond == nil {
-			return nil, fmt.Errorf("wfengine: 未注入 Cond 判定（节点 %s）", n.ID)
+			return nil, ekiterrors.Newf("wfengine: 未注入 Cond 判定（节点 %s）", n.ID)
 		}
 		port := agents.GraphCaseDefault
 		for _, c := range cases {
@@ -448,7 +449,7 @@ func runInput(in workflow.Input) string {
 func valuesFromMap(m map[string]any) (workflow.Values, error) {
 	whole, err := workflow.JSON(m)
 	if err != nil {
-		return nil, fmt.Errorf("wfengine: 工具返回值无法序列化: %w", err)
+		return nil, ekiterrors.Wrap(err, "wfengine: 工具返回值无法序列化")
 	}
 	out := workflow.Values{"result": whole}
 	for k, v := range m {
@@ -457,7 +458,7 @@ func valuesFromMap(m map[string]any) (workflow.Values, error) {
 		}
 		val, err := scalarValue(v)
 		if err != nil {
-			return nil, fmt.Errorf("wfengine: 工具返回字段 %q 无法序列化: %w", k, err)
+			return nil, ekiterrors.Wrapf(err, "wfengine: 工具返回字段 %q 无法序列化", k)
 		}
 		out[k] = val
 	}

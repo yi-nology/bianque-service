@@ -22,6 +22,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 )
 
 // DefaultHubURL 官方 hub 仓缺省来源（conf market.hub_url 空=用它；与 CLI --url
@@ -69,7 +71,7 @@ func FetchHubBundle(url, ref string) (dir string, cleanup func(), err error) {
 		return url, func() {}, nil
 	}
 	if !strings.Contains(url, "://") && !strings.HasPrefix(url, "git@") {
-		return "", nil, fmt.Errorf("--url 既不是存在的本地路径也不是 URL：%q", url)
+		return "", nil, ekiterrors.Newf("--url 既不是存在的本地路径也不是 URL：%q", url)
 	}
 	cacheMu.Lock()
 	root, ttl := cacheDir, cacheTTL
@@ -128,7 +130,7 @@ func HubGeneratedAt(bundle string) string {
 func PreparePackFromHub(url, ref, packName string) (staging string, cleanup func(), err error) {
 	packName = strings.TrimSpace(packName)
 	if packName == "" {
-		return "", nil, fmt.Errorf("包名必填")
+		return "", nil, ekiterrors.New("包名必填")
 	}
 	bundle, bundleCleanup, err := resolveBundle(url, ref)
 	if err != nil {
@@ -181,10 +183,10 @@ func PreparePackFromHub(url, ref, packName string) (staging string, cleanup func
 func resolveIndexedPackDir(bundle, relPath string) (string, error) {
 	full := filepath.Join(bundle, filepath.FromSlash(relPath))
 	if rel, err := filepath.Rel(bundle, full); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("索引路径非法（越出 bundle）: %s", relPath)
+		return "", ekiterrors.Newf("索引路径非法（越出 bundle）: %s", relPath)
 	}
 	if !fileExists(filepath.Join(full, "pack.yaml")) {
-		return "", fmt.Errorf("包目录 %s 缺 pack.yaml（索引与仓漂移；hub 侧重跑 `bq-markettool index-gen` 后提交）", relPath)
+		return "", ekiterrors.Newf("包目录 %s 缺 pack.yaml（索引与仓漂移；hub 侧重跑 `bq-markettool index-gen` 后提交）", relPath)
 	}
 	return full, nil
 }

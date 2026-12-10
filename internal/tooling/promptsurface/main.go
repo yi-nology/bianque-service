@@ -8,6 +8,8 @@ import (
 	"os"
 	"strings"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 )
 
@@ -124,7 +126,7 @@ func openDomain(dir string) (fs.FS, string, error) {
 		return agents.SeedFS(), "内嵌 seed", nil
 	}
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
-		return nil, "", fmt.Errorf("领域包目录 %s 不存在或不是目录", dir)
+		return nil, "", ekiterrors.Newf("领域包目录 %s 不存在或不是目录", dir)
 	}
 	return os.DirFS(dir), dir, nil
 }

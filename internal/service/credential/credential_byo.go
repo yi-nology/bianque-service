@@ -14,9 +14,10 @@ package credential
 import (
 	"context"
 	"fmt"
-	enc "github.com/oekit/pkg/encoding"
 	"strconv"
 	"strings"
+
+	enc "github.com/oekit/pkg/encoding"
 
 	"git.enjoye.top/enjoydream/bianque/internal/egress"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
@@ -65,33 +66,33 @@ func llmCredCacheKey(row *model.Credential, spec llm.RoleSpec) string {
 func (s *CredentialSvc) ResolveLLMCredential(ctx context.Context, credName, sessionID string) (LLMCredTarget, error) {
 	row, err := s.store.Get(ctx, credName)
 	if err != nil {
-		return LLMCredTarget{}, fmt.Errorf("自带端点凭证 %q 不存在", credName)
+		return LLMCredTarget{}, ekiterrors.Newf("自带端点凭证 %q 不存在", credName)
 	}
 	if !row.Enabled || row.Type != llmAPIType {
-		return LLMCredTarget{}, fmt.Errorf("凭证实例 %q 非启用的 llm_api 类型", credName)
+		return LLMCredTarget{}, ekiterrors.Newf("凭证实例 %q 非启用的 llm_api 类型", credName)
 	}
 	if row.Scope != "" && row.Scope != model.CredentialScopeGlobal {
 		if sessionID == "" {
-			return LLMCredTarget{}, fmt.Errorf("凭证 %q 为 %s 作用域，仅限会话上下文使用", credName, row.Scope)
+			return LLMCredTarget{}, ekiterrors.Newf("凭证 %q 为 %s 作用域，仅限会话上下文使用", credName, row.Scope)
 		}
 		sess, serr := repo.GetSession(ctx, s.db, sessionID)
 		if serr != nil {
-			return LLMCredTarget{}, fmt.Errorf("凭证 %q 作用域校验失败（会话不可读）", credName)
+			return LLMCredTarget{}, ekiterrors.Newf("凭证 %q 作用域校验失败（会话不可读）", credName)
 		}
 		if !CredentialUsageAllowed(row.Scope, row.TeamID, row.Creator, sess.TeamID, sess.Creator) {
-			return LLMCredTarget{}, fmt.Errorf("凭证 %q 为 %s 作用域，本会话无权使用", credName, row.Scope)
+			return LLMCredTarget{}, ekiterrors.Newf("凭证 %q 为 %s 作用域，本会话无权使用", credName, row.Scope)
 		}
 	}
 	fields, derr := s.store.DecryptFields(ctx, row)
 	if derr != nil {
-		return LLMCredTarget{}, fmt.Errorf("凭证 %q 解密失败", credName)
+		return LLMCredTarget{}, ekiterrors.Newf("凭证 %q 解密失败", credName)
 	}
 	spec, ferr := llmCredFields(fields)
 	if ferr != nil {
 		return LLMCredTarget{}, ferr
 	}
 	if gerr := egress.PrivateNoLoopback.Check(spec.BaseURL); gerr != nil {
-		return LLMCredTarget{}, fmt.Errorf("自带端点 %s 出站守卫拒绝: %w", credName, gerr)
+		return LLMCredTarget{}, ekiterrors.Wrapf(gerr, "自带端点 %s 出站守卫拒绝", credName)
 	}
 	return LLMCredTarget{Name: row.Name, Model: spec.Model, Key: llmCredCacheKey(row, spec), Spec: spec}, nil
 }

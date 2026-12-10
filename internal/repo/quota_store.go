@@ -36,6 +36,8 @@ import (
 	"fmt"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -268,7 +270,7 @@ func (s *QuotaStore) Reclaim(ctx context.Context, lease scheduling.QuotaLease) e
 		alive, err := s.oracle.TaskLeaseAlive(ctx, stored.TaskID)
 		if err != nil {
 			// 判不动 ≠ 可以回收：错误上抛，本轮不回收。
-			return fmt.Errorf("任务租约存活判定失败（不回收）: %w", err)
+			return ekiterrors.Wrap(err, "任务租约存活判定失败（不回收）")
 		}
 		if alive {
 			return fmt.Errorf("%w: 任务 %s 租约仍有效", scheduling.ErrLeaseStillHeld, stored.TaskID)

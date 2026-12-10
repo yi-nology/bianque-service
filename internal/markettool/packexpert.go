@@ -13,6 +13,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 )
 
 func cmdPackExpert(args []string) error {
@@ -30,11 +32,11 @@ func cmdPackExpert(args []string) error {
 		fmt.Printf("未指定 --url：使用官方 hub 缺省来源 %s\n", hubURL)
 	}
 	if len(experts) == 0 {
-		return fmt.Errorf("--expert 必填（专家级打包按专家寻址）")
+		return ekiterrors.New("--expert 必填（专家级打包按专家寻址）")
 	}
 	multi := len(experts) > 1
 	if *out == "" {
-		return fmt.Errorf("--out 必填（输出 zip 路径；多专家时为目录）")
+		return ekiterrors.New("--out 必填（输出 zip 路径；多专家时为目录）")
 	}
 	if multi {
 		if err := os.MkdirAll(*out, 0o755); err != nil {
@@ -67,7 +69,7 @@ func cmdPackExpert(args []string) error {
 		}
 		if err := zipDir(dir, outPath, name); err != nil {
 			dcleanup()
-			return fmt.Errorf("专家 %s 打包失败: %w", e, err)
+			return ekiterrors.Wrapf(err, "专家 %s 打包失败", e)
 		}
 		fmt.Printf("已打包：%s（自 %s 闭包派生）\n", outPath, name)
 		dcleanup()

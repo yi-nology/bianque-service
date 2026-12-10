@@ -17,6 +17,8 @@ import (
 	"sort"
 	"strings"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/cloudwego/thriftgo/parser"
 	"github.com/cloudwego/thriftgo/semantic"
 )
@@ -48,7 +50,7 @@ const EnvelopeFile = "envelope.ts"
 func Generate(idlDir string) (map[string]string, error) {
 	entries, err := os.ReadDir(idlDir)
 	if err != nil {
-		return nil, fmt.Errorf("读 IDL 目录: %w", err)
+		return nil, ekiterrors.Wrap(err, "读 IDL 目录")
 	}
 	files := map[string]string{}
 	for _, e := range entries {
@@ -58,25 +60,25 @@ func Generate(idlDir string) (map[string]string, error) {
 		base := strings.TrimSuffix(e.Name(), ".thrift")
 		domain, ok := DomainOf[base]
 		if !ok {
-			return nil, fmt.Errorf("idl/%s 未在 DomainOf 登记 TS 域名（新域文件须先登记再生成）", e.Name())
+			return nil, ekiterrors.Newf("idl/%s 未在 DomainOf 登记 TS 域名（新域文件须先登记再生成）", e.Name())
 		}
 		th, err := parser.ParseFile(filepath.Join(idlDir, e.Name()), []string{idlDir}, true)
 		if err != nil {
-			return nil, fmt.Errorf("解析 idl/%s: %w", e.Name(), err)
+			return nil, ekiterrors.Wrapf(err, "解析 idl/%s", e.Name())
 		}
 		// ParseFile 产出的是未解析 AST（Type 只有 Name，Category/容器参数全空）——
 		// 必须过 semantic.ResolveSymbols 补类型解析（thriftgo 自家生成器的同一步）。
 		if err := semantic.ResolveSymbols(th); err != nil {
-			return nil, fmt.Errorf("语义解析 idl/%s: %w", e.Name(), err)
+			return nil, ekiterrors.Wrapf(err, "语义解析 idl/%s", e.Name())
 		}
 		content, err := renderDomain(base, domain, th)
 		if err != nil {
-			return nil, fmt.Errorf("渲染 idl/%s: %w", e.Name(), err)
+			return nil, ekiterrors.Wrapf(err, "渲染 idl/%s", e.Name())
 		}
 		files[domain+".ts"] = content
 	}
 	if len(files) == 0 {
-		return nil, fmt.Errorf("%s 下没有域 thrift 文件", idlDir)
+		return nil, ekiterrors.Newf("%s 下没有域 thrift 文件", idlDir)
 	}
 	files["index.ts"] = renderBarrel(files)
 	return files, nil
@@ -111,7 +113,7 @@ func Check(idlDir, outDir string) error {
 	}
 	if len(drift) > 0 {
 		sort.Strings(drift)
-		return fmt.Errorf("TS 类型契约漂移：%s", strings.Join(drift, "；"))
+		return ekiterrors.Newf("TS 类型契约漂移：%s", strings.Join(drift, "；"))
 	}
 	return nil
 }
@@ -167,7 +169,7 @@ func renderDomain(base, domain string, th *parser.Thrift) (string, error) {
 		incBase := strings.TrimSuffix(filepath.Base(inc.GetPath()), ".thrift")
 		d, ok := DomainOf[incBase]
 		if !ok {
-			return "", fmt.Errorf("include %s 未登记", inc.GetPath())
+			return "", ekiterrors.Newf("include %s 未登记", inc.GetPath())
 		}
 		includeDomain[incBase] = d
 	}
@@ -186,7 +188,7 @@ func renderDomain(base, domain string, th *parser.Thrift) (string, error) {
 		for _, f := range st.GetFields() {
 			t, err := tsType(f.GetType(), ctx)
 			if err != nil {
-				return "", fmt.Errorf("%s.%s: %w", st.GetName(), f.GetName(), err)
+				return "", ekiterrors.Wrapf(err, "%s.%s", st.GetName(), f.GetName())
 			}
 			opt := ""
 			if f.GetRequiredness() == parser.FieldType_Optional {
@@ -232,7 +234,7 @@ type renderCtx struct {
 // （import type * as audit from './audit' → audit.AuditItemView）。
 func tsType(t *parser.Type, ctx *renderCtx) (string, error) {
 	if t == nil {
-		return "", fmt.Errorf("类型为空")
+		return "", ekiterrors.New("类型为空")
 	}
 	switch t.GetCategory() {
 	case parser.Category_Bool:
@@ -266,7 +268,7 @@ func tsType(t *parser.Type, ctx *renderCtx) (string, error) {
 				incBase := strings.TrimSuffix(filepath.Base(ctx.includes[idx].GetPath()), ".thrift")
 				d, ok := ctx.includeDomain[incBase]
 				if !ok {
-					return "", fmt.Errorf("include %s 未登记", ctx.includes[idx].GetPath())
+					return "", ekiterrors.Newf("include %s 未登记", ctx.includes[idx].GetPath())
 				}
 				if d != ctx.cur {
 					ctx.imports[d] = true

@@ -11,6 +11,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 )
@@ -63,7 +65,7 @@ func LintAssets(fsys fs.FS, mcpConf map[string]conf.MCPServer, actual map[string
 	// 弃用窗口到期仍被引用 → 失败（与 reload 同语义）。
 	usedSkills := CollectUsedSkills(reg)
 	if expired := lib.DeprecatedExpiredInUse(usedSkills, time.Now()); len(expired) > 0 {
-		return nil, fmt.Errorf("技能弃用窗口已过且仍被引用: %v", expired)
+		return nil, ekiterrors.Newf("技能弃用窗口已过且仍被引用: %v", expired)
 	}
 	if err := ValidateSkillRanges(reg, lib, map[string]bool{}); err != nil {
 		return nil, err

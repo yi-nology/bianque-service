@@ -39,7 +39,11 @@
 // 必须先完成上下文传播，否则启用即读空。
 package tenantpolicy
 
-import "fmt"
+import (
+	"fmt"
+
+	ekiterrors "github.com/oekit/pkg/errors"
+)
 
 // Shape 租户可见性形状（闭集）。每种形状对应本仓一类**读面**可见性规则。
 type Shape int
@@ -236,7 +240,7 @@ func UsingExpr(table string, s Shape) (string, error) {
 		// 目录型全局登记面：仅管理员可读；写面由应用层 admin 守卫管辖。
 		return fmt.Sprintf("(%s = 'on')", sqlAdmin), nil
 	default:
-		return "", fmt.Errorf("未定义的租户可见性形状: %d（表 %s）", int(s), table)
+		return "", ekiterrors.Newf("未定义的租户可见性形状: %d（表 %s）", int(s), table)
 	}
 }
 

@@ -27,11 +27,12 @@
 package deploy
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	ekituidgen "github.com/oekit/authx/uidgen"
 	"github.com/oekit/pkg/slicex"
@@ -129,7 +130,7 @@ func RenderPlaceholders(template string, values map[string]string) (string, erro
 		}
 	}
 	if len(missing) > 0 {
-		return "", fmt.Errorf("配置模板存在未填充的占位符: %s（可用 --secret KEY=VALUE 提供）",
+		return "", ekiterrors.Newf("配置模板存在未填充的占位符: %s（可用 --secret KEY=VALUE 提供）",
 			strings.Join(dedupe(missing), ", "))
 	}
 	return strings.Join(lines, "\n"), nil
@@ -186,7 +187,7 @@ func UnfilledPlaceholders(template string, values map[string]string) []string {
 // 调用方 plan.go 按 error 处理，panic 会绕过那层）。判据不变，职责转移。
 func GenerateSecret(nBytes int) (string, error) {
 	if nBytes <= 0 {
-		return "", fmt.Errorf("密钥字节数必须为正，实际 %d", nBytes)
+		return "", ekiterrors.Newf("密钥字节数必须为正，实际 %d", nBytes)
 	}
 	return ekituidgen.RandomHex(nBytes), nil
 }
@@ -278,32 +279,32 @@ func (e *EnvFile) Render() string {
 func WriteFileSecure(path string, content []byte) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return fmt.Errorf("创建目录 %s 失败: %w", dir, err)
+		return ekiterrors.Wrapf(err, "创建目录 %s 失败", dir)
 	}
 	tmp, err := os.CreateTemp(dir, ".tmp-*")
 	if err != nil {
-		return fmt.Errorf("创建临时文件失败: %w", err)
+		return ekiterrors.Wrap(err, "创建临时文件失败")
 	}
 	tmpName := tmp.Name()
 	defer func() { _ = os.Remove(tmpName) }() // 成功路径上 rename 后此调用无害
 
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("设置临时文件权限失败: %w", err)
+		return ekiterrors.Wrap(err, "设置临时文件权限失败")
 	}
 	if _, err := tmp.Write(content); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("写入 %s 失败: %w", path, err)
+		return ekiterrors.Wrapf(err, "写入 %s 失败", path)
 	}
 	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("同步 %s 失败: %w", path, err)
+		return ekiterrors.Wrapf(err, "同步 %s 失败", path)
 	}
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("关闭临时文件失败: %w", err)
+		return ekiterrors.Wrap(err, "关闭临时文件失败")
 	}
 	if err := os.Rename(tmpName, path); err != nil {
-		return fmt.Errorf("重命名到 %s 失败: %w", path, err)
+		return ekiterrors.Wrapf(err, "重命名到 %s 失败", path)
 	}
 	return nil
 }

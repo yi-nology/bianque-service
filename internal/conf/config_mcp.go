@@ -3,10 +3,11 @@
 package conf
 
 import (
-	"fmt"
 	"log"
 	"os"
 	"strings"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/logging"
 	"gopkg.in/yaml.v3"
@@ -87,7 +88,7 @@ func (a *MCPAuth) UnmarshalYAML(value *yaml.Node) error {
 		for i := 0; i+1 < len(value.Content); i += 2 {
 			key := value.Content[i].Value
 			if _, ok := mcpAuthKeys[key]; !ok {
-				return fmt.Errorf("mcp.servers.auth: 未知配置键 %q（合法键: type/client_id/client_secret/scopes/metadata_url）", key)
+				return ekiterrors.Newf("mcp.servers.auth: 未知配置键 %q（合法键: type/client_id/client_secret/scopes/metadata_url）", key)
 			}
 		}
 	}
@@ -96,7 +97,7 @@ func (a *MCPAuth) UnmarshalYAML(value *yaml.Node) error {
 		return err
 	}
 	if a.Type != "oauth2" {
-		return fmt.Errorf("mcp.servers.auth: type 仅支持 oauth2（授权码+PKCE），得 %q", a.Type)
+		return ekiterrors.Newf("mcp.servers.auth: type 仅支持 oauth2（授权码+PKCE），得 %q", a.Type)
 	}
 	return nil
 }
@@ -109,7 +110,7 @@ func (m *MCPServer) UnmarshalYAML(value *yaml.Node) error {
 		for i := 0; i+1 < len(value.Content); i += 2 {
 			key := value.Content[i].Value
 			if _, ok := mcpServerKeys[key]; !ok {
-				return fmt.Errorf("mcp.servers: 未知配置键 %q（合法键: enabled/command/cwd/env/timeout/concurrency/output_budget_bytes/credentials/url/headers/selfcheck）", key)
+				return ekiterrors.Newf("mcp.servers: 未知配置键 %q（合法键: enabled/command/cwd/env/timeout/concurrency/output_budget_bytes/credentials/url/headers/selfcheck）", key)
 			}
 		}
 	}
@@ -120,7 +121,7 @@ func (m *MCPServer) UnmarshalYAML(value *yaml.Node) error {
 	switch m.Concurrency {
 	case "", "default", "serial", "annotations", "concurrent":
 	default:
-		return fmt.Errorf("mcp.servers: 非法 concurrency %q（合法值: default/serial/annotations/concurrent）", m.Concurrency)
+		return ekiterrors.Newf("mcp.servers: 非法 concurrency %q（合法值: default/serial/annotations/concurrent）", m.Concurrency)
 	}
 	return nil
 }

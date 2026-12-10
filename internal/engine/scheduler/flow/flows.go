@@ -3,11 +3,13 @@ package flow
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
+
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/adjudicate"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	rpt "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/report"
-	"slices"
-	"strings"
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
@@ -346,9 +348,9 @@ func (e *Engine) HealthcheckFlow(ctx context.Context, sess *model.Session, input
 		_, _ = repo.TransitionStep(ctx, e.c.Deps().DB, topID, stepRunning, stepFailed)
 		e.c.Publisher().StepFinished(sess.SessionID, sess.CaseID, topID, "workflow/healthcheck", stepFailed)
 		if pe, ok := err.(*analyzerParseError); ok {
-			return nil, fmt.Errorf("健康检查输出不可解析: %s", pe.detail)
+			return nil, ekiterrors.Newf("健康检查输出不可解析: %s", pe.detail)
 		}
-		return nil, fmt.Errorf("健康检查采集失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "健康检查采集失败")
 	}
 
 	byDomain := groupFindingsByDomain(findings, groupDomain)
@@ -403,7 +405,7 @@ func (e *Engine) RunPackChain(ctx context.Context, sess *model.Session, input, r
 	// 解析面（agents 侧 v2 解析/校验）**故意保留**：一次性迁移器要靠它把存量模板
 	// 转成图（`bianque tool chain-migrate`）。
 	if !ch.IsGraph() {
-		return nil, fmt.Errorf("工作流 %s 是 v2 树模型，已退役：请先用迁移接口（/api/v1/chains/migrate）或 `bianque tool chain-migrate` 转成 v3 图模型", ch.Slug)
+		return nil, ekiterrors.Newf("工作流 %s 是 v2 树模型，已退役：请先用迁移接口（/api/v1/chains/migrate）或 `bianque tool chain-migrate` 转成 v3 图模型", ch.Slug)
 	}
 	nodeCount := agents.ChainNodeCount(ch)
 	e.c.Publisher().Pub(sess.SessionID, sess.CaseID, &topID, eventbus.EventStepStarted, "info",

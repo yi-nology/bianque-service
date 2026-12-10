@@ -7,7 +7,6 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
-	"github.com/oekit/gormx/tenant"
 	"io"
 	"net/http"
 	"slices"
@@ -16,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/oekit/gormx/tenant"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
@@ -493,7 +494,7 @@ func (s *CredentialSvc) Test(ctx context.Context, name, operator string) (TestRe
 	}
 	t, ok := s.reg.Get(row.Type)
 	if !ok {
-		return TestResult{}, fmt.Errorf("凭证 %s 的类型 %q 未注册", name, row.Type)
+		return TestResult{}, ekiterrors.Newf("凭证 %s 的类型 %q 未注册", name, row.Type)
 	}
 	if !t.Testable() {
 		return TestResult{Supported: false}, nil
@@ -768,7 +769,7 @@ func (s *CredentialSvc) runHTTPTest(ctx context.Context, row *model.Credential, 
 func marshalArgs(args map[string]string) (string, error) {
 	b, err := json.Marshal(args)
 	if err != nil {
-		return "", fmt.Errorf("测试入参序列化失败: %w", err)
+		return "", ekiterrors.Wrap(err, "测试入参序列化失败")
 	}
 	return string(b), nil
 }

@@ -10,9 +10,10 @@
 package agents
 
 import (
-	"fmt"
 	"io/fs"
 	"path"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"gopkg.in/yaml.v3"
 )
@@ -35,7 +36,7 @@ type PackToolGrant struct {
 func PackToolGrants(fsys fs.FS, pack string) ([]PackToolGrant, error) {
 	subDirs, err := fs.ReadDir(fsys, pack)
 	if err != nil {
-		return nil, fmt.Errorf("读包目录 %s: %w", pack, err)
+		return nil, ekiterrors.Wrapf(err, "读包目录 %s", pack)
 	}
 	var out []PackToolGrant
 	for _, d := range subDirs {
@@ -53,7 +54,7 @@ func PackToolGrants(fsys fs.FS, pack string) ([]PackToolGrant, error) {
 		}
 		def := &AgentDef{}
 		if err := yaml.Unmarshal(raw, def); err != nil {
-			return nil, fmt.Errorf("%s/agent.yaml 解析: %w", baseDir, err)
+			return nil, ekiterrors.Wrapf(err, "%s/agent.yaml 解析", baseDir)
 		}
 		if len(def.Tools) == 0 {
 			continue

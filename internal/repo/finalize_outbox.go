@@ -16,7 +16,8 @@ package repo
 import (
 	"context"
 	"errors"
-	"fmt"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -39,7 +40,7 @@ const FinalizeOutboxBatch = 64
 func FinalizeSessionStatus(ctx context.Context, db *gorm.DB, sessionID, to string, ev model.FinalizeOutbox, froms ...string) (from string, ok bool, err error) {
 	for _, f := range froms {
 		if !model.CanTransitionSession(f, to) {
-			return "", false, fmt.Errorf("非法会话状态迁移 %q→%q（session=%s）——见 model.SessionTransitions 白名单", f, to, sessionID)
+			return "", false, ekiterrors.Newf("非法会话状态迁移 %q→%q（session=%s）——见 model.SessionTransitions 白名单", f, to, sessionID)
 		}
 	}
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -124,11 +125,11 @@ func FlushFinalizeOutbox(ctx context.Context, db *gorm.DB, limit int, deliver fu
 	var errs error
 	for _, ev := range rows {
 		if derr := deliver(ev); derr != nil {
-			errs = errors.Join(errs, fmt.Errorf("投递终态事件失败（Outbox 行保留待补做）: %w", derr))
+			errs = errors.Join(errs, ekiterrors.Wrap(derr, "投递终态事件失败（Outbox 行保留待补做）"))
 			break // 保序：失败行之后的不越过它投递
 		}
 		if merr := MarkFinalizeEventDelivered(ctx, db, ev.EventID); merr != nil {
-			errs = errors.Join(errors.Join(errs, fmt.Errorf("标记终态事件已投递失败（行保留）: %w", merr)))
+			errs = errors.Join(errors.Join(errs, ekiterrors.Wrap(merr, "标记终态事件已投递失败（行保留）")))
 			break
 		}
 		delivered++

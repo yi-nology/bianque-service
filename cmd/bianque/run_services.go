@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/cloudwego/eino/callbacks"
 	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/nats-io/nats.go"
@@ -74,7 +76,7 @@ func connectNATS(cfg *conf.Config, app *bootstrap.App, log logx.Logger) (*nats.C
 	}
 	nc, err := nats.Connect(cfg.NATS.URL, nats.Timeout(5*time.Second), nats.MaxReconnects(-1))
 	if err != nil {
-		return nil, fmt.Errorf("NATS 连接失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "NATS 连接失败")
 	}
 	app.AddResource("nats", func(ctx context.Context) error {
 		_ = nc.Flush()
@@ -148,7 +150,7 @@ func setupObservability(rootCtx context.Context, cfg *conf.Config, app *bootstra
 	if cfg.Mode == "cluster" {
 		ls := cluster.NewPGLeaseStore(sqlDB)
 		if err := ls.Migrate(rootCtx); err != nil {
-			return obsCtx, isLeader, fmt.Errorf("租约表迁移失败: %w", err)
+			return obsCtx, isLeader, ekiterrors.Wrap(err, "租约表迁移失败")
 		}
 		elector := agentkitworker.NewLeaderElector(ls, "bianque-leader", instanceID, 10*time.Second, 3*time.Second,
 			agentkitworker.WithOnGained(func() { log.Infof("已获得 leader（instance=%s）", instanceID) }),
@@ -177,7 +179,7 @@ func setupAuthn(cfg *conf.Config, log logx.Logger) (*bianqueauth.Authenticator, 
 	if jwtSecret == "" {
 		buf := make([]byte, 32)
 		if _, err := cryptorand.Read(buf); err != nil {
-			return nil, nil, fmt.Errorf("随机 jwt 密钥生成失败: %w", err)
+			return nil, nil, ekiterrors.Wrap(err, "随机 jwt 密钥生成失败")
 		}
 		jwtSecret = hex.EncodeToString(buf)
 		if cfg.AuthEnabled() {
@@ -489,7 +491,7 @@ func attachSettingsRuntime(rootCtx context.Context, settingsSvc *service.Setting
 			m = r.For("intent")
 		}
 		if err := intent.SetChatModel(m); err != nil {
-			return fmt.Errorf("意图链重建失败: %w", err)
+			return ekiterrors.Wrap(err, "意图链重建失败")
 		}
 		sched.SetIntentModel(r.ModelName("intent"))
 		return nil

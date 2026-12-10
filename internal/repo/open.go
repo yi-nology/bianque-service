@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"github.com/glebarez/sqlite"
 	"github.com/oekit/gormx"
@@ -42,7 +44,7 @@ func Open(cfg *conf.Config) (*gorm.DB, error) {
 		path := cfg.Storage.SQLite.Path
 		if dir := filepath.Dir(path); dir != "" && dir != "." {
 			if err := os.MkdirAll(dir, 0o755); err != nil {
-				return nil, fmt.Errorf("创建数据目录 %s 失败: %w", dir, err)
+				return nil, ekiterrors.Wrapf(err, "创建数据目录 %s 失败", dir)
 			}
 		}
 		dsn := fmt.Sprintf("%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)", path)
@@ -50,7 +52,7 @@ func Open(cfg *conf.Config) (*gorm.DB, error) {
 	case "postgres":
 		return openWithPool(postgres.Open(cfg.Storage.Postgres.DSN), cfg)
 	default:
-		return nil, fmt.Errorf("未知 storage.mode: %q（sqlite|postgres）", cfg.Storage.Mode)
+		return nil, ekiterrors.Newf("未知 storage.mode: %q（sqlite|postgres）", cfg.Storage.Mode)
 	}
 }
 

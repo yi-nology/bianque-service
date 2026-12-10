@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/oagentkit/runtime/procx"
 )
 
@@ -15,7 +17,7 @@ import (
 // narrative = zero leak).
 func commit(publicRepo, sha string, paths []string, pol *Policy) error {
 	if len(paths) == 0 {
-		return fmt.Errorf("commit: no paths")
+		return ekiterrors.New("commit: no paths")
 	}
 	msg := pol.Public.CommitTemplate
 	if msg == "" {

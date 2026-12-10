@@ -12,8 +12,9 @@ package flow
 //     （防 DB 直改/遗留行绕过校验）。
 import (
 	"context"
-	"fmt"
 	"strings"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
@@ -30,13 +31,13 @@ func (e *Engine) runChainNode(ctx context.Context, sess *model.Session, topID *u
 	// 运行期守卫：递归环 + 深度（保存期同一法律的服务侧兜底）。
 	for _, s := range nst.ChainStack {
 		if s == childSlug {
-			err := fmt.Errorf("子链递归环：%s → %s", strings.Join(nst.ChainStack, " → "), childSlug)
+			err := ekiterrors.Newf("子链递归环：%s → %s", strings.Join(nst.ChainStack, " → "), childSlug)
 			e.pubChainNode(sess, nst, node.ID, "chain", "failed", map[string]any{"child_chain": childSlug, "error": err.Error()})
 			return nil, err
 		}
 	}
 	if len(nst.ChainStack) >= agents.GraphSubChainMaxDepth {
-		err := fmt.Errorf("子链嵌套深度超上限（%d 层）", agents.GraphSubChainMaxDepth)
+		err := ekiterrors.Newf("子链嵌套深度超上限（%d 层）", agents.GraphSubChainMaxDepth)
 		e.pubChainNode(sess, nst, node.ID, "chain", "failed", map[string]any{"child_chain": childSlug, "error": err.Error()})
 		return nil, err
 	}
@@ -45,7 +46,7 @@ func (e *Engine) runChainNode(ctx context.Context, sess *model.Session, topID *u
 		child = dep.Chains[childSlug]
 	}
 	if child == nil || child.Graph == nil {
-		err := fmt.Errorf("子链 %s 不在当前装配或非图模型", childSlug)
+		err := ekiterrors.Newf("子链 %s 不在当前装配或非图模型", childSlug)
 		e.pubChainNode(sess, nst, node.ID, "chain", "failed", map[string]any{"child_chain": childSlug, "error": err.Error()})
 		return nil, err
 	}
@@ -68,7 +69,7 @@ func (e *Engine) runChainNode(ctx context.Context, sess *model.Session, topID *u
 	}
 	nst.Seq = childSt.Seq
 	if childSt.Aborted != "" {
-		err := fmt.Errorf("子链 %s 终止：%s", childSlug, childSt.Aborted)
+		err := ekiterrors.Newf("子链 %s 终止：%s", childSlug, childSt.Aborted)
 		e.pubChainNode(sess, nst, node.ID, "chain", "failed", map[string]any{"child_chain": childSlug, "error": err.Error()})
 		return nil, err
 	}

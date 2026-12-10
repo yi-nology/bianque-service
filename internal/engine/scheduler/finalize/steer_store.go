@@ -13,8 +13,9 @@ package finalize
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"gorm.io/gorm"
 
@@ -74,7 +75,7 @@ func (s *steerStore) SetReport(ctx context.Context, text string) error {
 // ok=false = 0 rows (another path took over) -- kernel folds to a silent loser.
 func (s *steerStore) Migrate(ctx context.Context, from []string, to string) (bool, error) {
 	if len(from) != 1 {
-		return false, fmt.Errorf("steer migrate: kernel passes single from-state, got %v", from)
+		return false, ekiterrors.Newf("steer migrate: kernel passes single from-state, got %v", from)
 	}
 	return repo.UpdateSessionStatus(ctx, s.db, s.sid, from[0], to)
 }

@@ -4,7 +4,6 @@ package agents
 
 import (
 	"encoding/json"
-	"fmt"
 	"io/fs"
 	"net/url"
 	"path"
@@ -12,6 +11,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	ekitstringx "github.com/oekit/pkg/stringx"
 	"gopkg.in/yaml.v3"
@@ -35,17 +36,17 @@ func LoadExperts(fsys fs.FS, maxDepth int, opts ...LoadOption) (*LoadOutcome, er
 	// 收编原 collectSkillNames 双扫描）；重名/坏 frontmatter 在此 fail-fast。
 	skillLib, err := skills.LoadFromFS(fsys)
 	if err != nil {
-		return nil, fmt.Errorf("技能库加载失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "技能库加载失败")
 	}
 	// 契约清单（Phase B）：`_shared/mcp/` 基线 + 各包 `mcp/` 覆盖。
 	manifests, mWarns, err := pack.LoadToolManifests(fsys)
 	if err != nil {
-		return nil, fmt.Errorf("tool_manifest 加载失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "tool_manifest 加载失败")
 	}
 	// 包声明 MCP server（批次五十三）：`definition` 段（定义面；激活仍归 conf）。
 	decls, dWarns, err := LoadMCPDecls(fsys)
 	if err != nil {
-		return nil, fmt.Errorf("MCP 声明加载失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "MCP 声明加载失败")
 	}
 	out := &LoadOutcome{Skills: skillLib, Manifests: manifests, MCPDecls: decls}
 	for _, w := range mWarns {
@@ -57,7 +58,7 @@ func LoadExperts(fsys fs.FS, maxDepth int, opts ...LoadOption) (*LoadOutcome, er
 
 	sharedRaw, err := fs.ReadFile(fsys, path.Join("_shared", "agents.yaml"))
 	if err != nil {
-		return nil, fmt.Errorf("读取 _shared/agents.yaml: %w", err)
+		return nil, ekiterrors.Wrap(err, "读取 _shared/agents.yaml")
 	}
 	var shared struct {
 		APIVersion       int             `yaml:"api_version"`
@@ -65,10 +66,10 @@ func LoadExperts(fsys fs.FS, maxDepth int, opts ...LoadOption) (*LoadOutcome, er
 		DispatchDefaults *DispatchPolicy `yaml:"dispatch_defaults"`
 	}
 	if err := yaml.Unmarshal(sharedRaw, &shared); err != nil {
-		return nil, fmt.Errorf("_shared/agents.yaml 解析: %w", err)
+		return nil, ekiterrors.Wrap(err, "_shared/agents.yaml 解析")
 	}
 	if shared.APIVersion != PackAPIVersion {
-		return nil, fmt.Errorf("_shared/agents.yaml api_version=%d 与平台 %d 不兼容", shared.APIVersion, PackAPIVersion)
+		return nil, ekiterrors.Newf("_shared/agents.yaml api_version=%d 与平台 %d 不兼容", shared.APIVersion, PackAPIVersion)
 	}
 
 	dirs, err := fs.ReadDir(fsys, ".")
@@ -240,17 +241,17 @@ func (l *packLoader) loadAllPacks(fsys fs.FS, packs []string, disabledPacks map[
 		}
 		meta, err := loadPack(fsys, pack, &l.defs, &l.entries, &l.disamb, l.graphBudget, l.packOf, l.kwOwner, l.disambOwner, l.dgs, &l.chains)
 		if err != nil {
-			return fmt.Errorf("包 %s: %w", pack, err)
+			return ekiterrors.Wrapf(err, "包 %s", pack)
 		}
 		l.metas = append(l.metas, *meta)
 		// 编目变更块（批次九十四）：slug 跨包唯一（编目引用键全局名字空间）。
 		cdefs, err := loadPackChanges(fsys, pack)
 		if err != nil {
-			return fmt.Errorf("包 %s: %w", pack, err)
+			return ekiterrors.Wrapf(err, "包 %s", pack)
 		}
 		for _, cd := range cdefs {
 			if prev, dup := l.changeOwner[cd.Slug]; dup {
-				return fmt.Errorf("变更块 slug %q 跨包重复（%s 与 %s）", cd.Slug, prev, pack)
+				return ekiterrors.Newf("变更块 slug %q 跨包重复（%s 与 %s）", cd.Slug, prev, pack)
 			}
 			l.changeOwner[cd.Slug] = pack
 			l.changeDefs[cd.Slug] = cd
@@ -263,7 +264,7 @@ func (l *packLoader) loadAllPacks(fsys fs.FS, packs []string, disabledPacks map[
 func (l *packLoader) synthesizeChainDefs() error {
 	for slug, ch := range l.chains {
 		if _, dup := l.packOf[slug]; dup {
-			return fmt.Errorf("链 slug 与专家重复: %s", slug)
+			return ekiterrors.Newf("链 slug 与专家重复: %s", slug)
 		}
 		l.packOf[slug] = ch.pack
 		pluggable := true
@@ -334,7 +335,7 @@ func (l *packLoader) checkChainSkills(out *LoadOutcome, skillLib *skills.Library
 			if strings.HasPrefix(p, "⚠ ") {
 				out.Warn(DiagChainSkillUnattached, ch.pack, "链 %s 步骤 %s:%s", slug, v.Agent, strings.TrimPrefix(p, "⚠"))
 			} else {
-				skillErr = fmt.Errorf("链 %s 步骤 %s: %s", slug, v.Agent, p)
+				skillErr = ekiterrors.Newf("链 %s 步骤 %s: %s", slug, v.Agent, p)
 			}
 		}
 	}
@@ -370,7 +371,7 @@ func (l *packLoader) collectAnalyzerMaps(reg *Registry) error {
 		for slug, gs := range l.metas[i].AnalyzerMap {
 			for _, g := range gs {
 				if prev, dup := groupOwner[g]; dup {
-					return fmt.Errorf("检查器组 %q 跨包重复声明（%s 与 %s）——组→域归并会串域", g, prev, slug)
+					return ekiterrors.Newf("检查器组 %q 跨包重复声明（%s 与 %s）——组→域归并会串域", g, prev, slug)
 				}
 				groupOwner[g] = slug
 			}
@@ -380,7 +381,7 @@ func (l *packLoader) collectAnalyzerMaps(reg *Registry) error {
 			if src == "k8sgpt" {
 				k8sgptSources++
 				if k8sgptSources > 1 {
-					return fmt.Errorf("k8sgpt 检查源域多于一个（%s 等）——适配器 v1 仅支持单域", slug)
+					return ekiterrors.Newf("k8sgpt 检查源域多于一个（%s 等）——适配器 v1 仅支持单域", slug)
 				}
 			}
 			reg.analyzerSource[slug] = src
@@ -412,7 +413,7 @@ func (l *packLoader) resolveSkillRefs(skillLib *skills.Library) error {
 				l.dgs.warn(DiagSkillRefOptionalDropped, l.packOf[def.Slug], "%s: optional 技能 %q 不存在，已从有效集剔除（专家照常装配）", def.Slug, ref.Name)
 				continue
 			}
-			return fmt.Errorf("%s: 引用的技能 %q 不存在（技能放 <包>/skills/%s/SKILL.md 或 _shared/skills/）", def.Slug, ref.Name, ref.Name)
+			return ekiterrors.Newf("%s: 引用的技能 %q 不存在（技能放 <包>/skills/%s/SKILL.md 或 _shared/skills/）", def.Slug, ref.Name, ref.Name)
 		}
 		def.Skills = effective
 	}
@@ -428,11 +429,11 @@ func (l *packLoader) checkPromptAssets(fsys fs.FS, reg *Registry) error {
 			continue
 		}
 		if _, err := resolveAsset(fsys, def, def.PromptFile); err != nil {
-			return fmt.Errorf("%s: %w", slug, err)
+			return ekiterrors.Wrapf(err, "%s", slug)
 		}
 		for _, inc := range def.PromptIncludes {
 			if _, err := resolveAsset(fsys, def, inc); err != nil {
-				return fmt.Errorf("%s: %w", slug, err)
+				return ekiterrors.Wrapf(err, "%s", slug)
 			}
 		}
 	}
@@ -473,7 +474,7 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 		return nil, err
 	}
 	if manifest.APIVersion != PackAPIVersion {
-		return nil, fmt.Errorf("%s pack.yaml api_version=%d 与平台契约 %d 不兼容（须升/降级包或平台）", pack, manifest.APIVersion, PackAPIVersion)
+		return nil, ekiterrors.Newf("%s pack.yaml api_version=%d 与平台契约 %d 不兼容（须升/降级包或平台）", pack, manifest.APIVersion, PackAPIVersion)
 	}
 	// 用户配置声明面（批598E）：逐项法度校验 fail-fast（声明非法 ⇒ 包 reload 失败，
 	// 旧视图继续服务——与 api_version 门同一失效面）。
@@ -547,21 +548,21 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 		baseDir := path.Join(pack, d.Name())
 		raw, err := fs.ReadFile(fsys, path.Join(baseDir, "agent.yaml"))
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", baseDir, err)
+			return nil, ekiterrors.Wrapf(err, "%s", baseDir)
 		}
 		def := &AgentDef{baseDir: baseDir}
 		if err := yaml.Unmarshal(raw, def); err != nil {
-			return nil, fmt.Errorf("%s/agent.yaml 解析: %w", baseDir, err)
+			return nil, ekiterrors.Wrapf(err, "%s/agent.yaml 解析", baseDir)
 		}
 		def.deriveSkills()
 		if strings.HasPrefix(def.Slug, "workflow/") && !packKnownChains[def.Slug] {
 			if ch := *chains; ch[def.Slug] == nil {
-				return nil, fmt.Errorf("%s: slug %q 触碰 workflow/ 保留命名空间（包内仅允许平台已知链入口 %v 或本包 chain.yaml 声明的链）", baseDir, def.Slug, packKnownChains)
+				return nil, ekiterrors.Newf("%s: slug %q 触碰 workflow/ 保留命名空间（包内仅允许平台已知链入口 %v 或本包 chain.yaml 声明的链）", baseDir, def.Slug, packKnownChains)
 			}
 		}
 		if def.Kind == KindLLM && def.PromptFile != "" {
 			if _, err := resolveAsset(fsys, def, def.PromptFile); err != nil {
-				return nil, fmt.Errorf("%s: %w", baseDir, err)
+				return nil, ekiterrors.Wrapf(err, "%s", baseDir)
 			}
 		}
 		// ui.yaml 可选：extra_fields 声明（spec §6 卡片三层递进第二层）。
@@ -570,7 +571,7 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 		}
 		entry := &RouteEntry{}
 		if err := yaml.Unmarshal(raw, entry); err != nil {
-			return nil, fmt.Errorf("%s/agent.yaml 路由段解析: %w", baseDir, err)
+			return nil, ekiterrors.Wrapf(err, "%s/agent.yaml 路由段解析", baseDir)
 		}
 		entry.pack = pack
 
@@ -593,7 +594,7 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 	// analyzers.yaml 引用校验：映射只能指向本包专家（跨包映射在包边界上必然失配）。
 	for slug := range packAnalyzerMap {
 		if packOf[slug] != pack {
-			return nil, fmt.Errorf("analyzers.yaml 引用非本包专家: %s", slug)
+			return nil, ekiterrors.Newf("analyzers.yaml 引用非本包专家: %s", slug)
 		}
 	}
 	if len(packAnalyzerMap) > 0 {
@@ -608,11 +609,11 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 			Disambiguation []DisambigRule `yaml:"disambiguation"`
 		}
 		if err := yaml.Unmarshal(raw, &dd); err != nil {
-			return nil, fmt.Errorf("disambiguation.yaml 解析: %w", err)
+			return nil, ekiterrors.Wrap(err, "disambiguation.yaml 解析")
 		}
 		for _, d := range dd.Disambiguation {
 			if prev, hit := disambOwner[d.Keyword]; hit {
-				return nil, fmt.Errorf("消歧 keyword %q 跨包重复（%s / %s）——消歧无优先级可仲裁", d.Keyword, prev, pack)
+				return nil, ekiterrors.Newf("消歧 keyword %q 跨包重复（%s / %s）——消歧无优先级可仲裁", d.Keyword, prev, pack)
 			}
 			disambOwner[d.Keyword] = pack
 			*disamb = append(*disamb, d)
@@ -640,20 +641,20 @@ func validatePackUserConfig(pack string, opts []PackUserConfigOption) error {
 	for i := range opts {
 		o := &opts[i]
 		if !packUserConfigKeyRe.MatchString(o.Key) {
-			return fmt.Errorf("%s pack.yaml user_config[%d]: 键 %q 非法（须 ^[a-z][a-z0-9_]{0,63}$）", pack, i, o.Key)
+			return ekiterrors.Newf("%s pack.yaml user_config[%d]: 键 %q 非法（须 ^[a-z][a-z0-9_]{0,63}$）", pack, i, o.Key)
 		}
 		if seen[o.Key] {
-			return fmt.Errorf("%s pack.yaml user_config: 键 %q 重复声明", pack, o.Key)
+			return ekiterrors.Newf("%s pack.yaml user_config: 键 %q 重复声明", pack, o.Key)
 		}
 		seen[o.Key] = true
 		if !packUserConfigTypes[o.Type] {
-			return fmt.Errorf("%s pack.yaml user_config[%s]: 类型 %q 非法（词表 string|bool|number）", pack, o.Key, o.Type)
+			return ekiterrors.Newf("%s pack.yaml user_config[%s]: 类型 %q 非法（词表 string|bool|number）", pack, o.Key, o.Type)
 		}
 		if o.Default == nil {
 			continue
 		}
 		if !userConfigDefaultMatches(o.Type, o.Default) {
-			return fmt.Errorf("%s pack.yaml user_config[%s]: default 值 %v 与声明类型 %q 不匹配", pack, o.Key, o.Default, o.Type)
+			return ekiterrors.Newf("%s pack.yaml user_config[%s]: default 值 %v 与声明类型 %q 不匹配", pack, o.Key, o.Default, o.Type)
 		}
 	}
 	return nil
@@ -689,11 +690,11 @@ func loadPackChain(fsys fs.FS, pack string, chains map[string]*ChainDef, budget 
 	// 版本分派（spec 2026-10-22 §5.9）：包链可以是 v2 树模型或 v3 图模型。
 	chain, err := ParseChainDefYAML(raw)
 	if err != nil {
-		return fmt.Errorf("chain.yaml 解析: %w", err)
+		return ekiterrors.Wrap(err, "chain.yaml 解析")
 	}
 	chain.Dir, chain.pack = pack, pack
 	if !strings.HasPrefix(chain.Slug, "workflow/") {
-		return fmt.Errorf("chain slug %q 必须 workflow/ 前缀（链是编排入口，命名空间归平台）", chain.Slug)
+		return ekiterrors.Newf("chain slug %q 必须 workflow/ 前缀（链是编排入口，命名空间归平台）", chain.Slug)
 	}
 	if !chain.IsGraph() {
 		// v2 节点规则与控制台模板同源（chain_v2.go）：包作者写 condition/approval/notify
@@ -702,47 +703,47 @@ func loadPackChain(fsys fs.FS, pack string, chains map[string]*ChainDef, budget 
 		// **先按 v2 原样校验再迁移**：包作者写的是 v2，错误文案要保持他熟悉的那些
 		// （图级文案对他没有参照物）。
 		if len(chain.Steps) == 0 {
-			return fmt.Errorf("chain %s 无步骤", chain.Slug)
+			return ekiterrors.Newf("chain %s 无步骤", chain.Slug)
 		}
 		if probs := ValidateChainSteps(chain.Slug, chain.Steps); len(probs) > 0 {
-			return fmt.Errorf("chain %s 步骤校验失败: %s", chain.Slug, strings.Join(probs, "; "))
+			return ekiterrors.Newf("chain %s 步骤校验失败: %s", chain.Slug, strings.Join(probs, "; "))
 		}
 		// **v2 存量在装载期自动迁移成图**：包内容单源在上游仓（bianque-hub），本仓
 		// 不能逐包改内容；而图模型让包链也拿到变量池/节点级错误策略/node_id 留痕。
 		// 迁移是确定性且幂等的（节点 id 由路径派生）⇒ 同一份包每次装载得到同一张图。
 		g, probs := MigrateChainToGraphWithBudget(chain, budget)
 		if len(probs) > 0 {
-			return fmt.Errorf("chain %s 迁移到图模型失败: %s", chain.Slug, strings.Join(probs, "; "))
+			return ekiterrors.Newf("chain %s 迁移到图模型失败: %s", chain.Slug, strings.Join(probs, "; "))
 		}
 		chain.Graph = g
 		chain.Version = g.Version
 		chain.Steps = nil // 单表示：图模型下不保留树（否则两处表示各算各的）
 	}
 	if ChainNodeCount(chain) == 0 {
-		return fmt.Errorf("chain %s 无节点", chain.Slug)
+		return ekiterrors.Newf("chain %s 无节点", chain.Slug)
 	}
 	// 叶子专家约束（链步骤只能是叶子专家，治理闭环由平台衔接）——统一遍历面，
 	// v2 树与 v3 图同一套规则。
 	for _, v := range chainNodeViews(chain) {
 		if v.Type == "agent" && strings.HasPrefix(v.Agent, "workflow/") {
-			return fmt.Errorf("chain %s 步骤 %s 非法：链步骤只能是叶子专家（治理闭环由平台衔接）", chain.Slug, v.Agent)
+			return ekiterrors.Newf("chain %s 步骤 %s 非法：链步骤只能是叶子专家（治理闭环由平台衔接）", chain.Slug, v.Agent)
 		}
 	}
 	if chain.IsGraph() {
 		// 图级校验（环/悬空边/入口覆盖/变量引用/预算）——迁移结果自带校验，
 		// 这里是 v3 原生包链（包作者直接写图模型）的入口校验。
 		if probs := ValidateGraphWithBudget(chain.Graph, budget); len(probs) > 0 {
-			return fmt.Errorf("chain %s 图校验失败: %s", chain.Slug, strings.Join(probs, "; "))
+			return ekiterrors.Newf("chain %s 图校验失败: %s", chain.Slug, strings.Join(probs, "; "))
 		}
 	}
 	if chain.RoutePriority == "" {
-		return fmt.Errorf("chain %s 缺 route_priority（链入口须可路由）", chain.Slug)
+		return ekiterrors.Newf("chain %s 缺 route_priority（链入口须可路由）", chain.Slug)
 	}
 	if chain.RoutePriority == "P0" {
-		return fmt.Errorf("chain %s 禁用 P0（红线是专家域，链入口从 P1 起）", chain.Slug)
+		return ekiterrors.Newf("chain %s 禁用 P0（红线是专家域，链入口从 P1 起）", chain.Slug)
 	}
 	if chains[chain.Slug] != nil {
-		return fmt.Errorf("chain slug 跨包重复: %s", chain.Slug)
+		return ekiterrors.Newf("chain slug 跨包重复: %s", chain.Slug)
 	}
 	chains[chain.Slug] = chain
 	return nil
@@ -770,22 +771,22 @@ func loadPackAnalyzers(fsys fs.FS, pack string) (map[string][]string, map[string
 		} `yaml:"analyzers"`
 	}
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		return nil, nil, fmt.Errorf("analyzers.yaml 解析: %w", err)
+		return nil, nil, ekiterrors.Wrap(err, "analyzers.yaml 解析")
 	}
 	if len(doc.Analyzers) == 0 {
-		return nil, nil, fmt.Errorf("analyzers.yaml 存在但为空（删除文件=零映射，不留空壳）")
+		return nil, nil, ekiterrors.New("analyzers.yaml 存在但为空（删除文件=零映射，不留空壳）")
 	}
 	for _, e := range doc.Analyzers {
 		if e.Slug == "" {
-			return nil, nil, fmt.Errorf("analyzers.yaml 条目缺 slug")
+			return nil, nil, ekiterrors.New("analyzers.yaml 条目缺 slug")
 		}
 		switch e.Source {
 		case "", "sysprobe", "k8sgpt": // 白名单：新检查源显式扩表
 		default:
-			return nil, nil, fmt.Errorf("analyzers.yaml 条目 %s source 非法: %q（sysprobe|k8sgpt）", e.Slug, e.Source)
+			return nil, nil, ekiterrors.Newf("analyzers.yaml 条目 %s source 非法: %q（sysprobe|k8sgpt）", e.Slug, e.Source)
 		}
 		if _, dup := packAnalyzerMap[e.Slug]; dup {
-			return nil, nil, fmt.Errorf("analyzers.yaml slug 重复: %s", e.Slug)
+			return nil, nil, ekiterrors.Newf("analyzers.yaml slug 重复: %s", e.Slug)
 		}
 		gs := make([]string, 0, len(e.Groups))
 		seen := map[string]bool{}
@@ -798,13 +799,13 @@ func loadPackAnalyzers(fsys fs.FS, pack string) (map[string][]string, map[string
 			gs = append(gs, g)
 		}
 		if len(gs) == 0 {
-			return nil, nil, fmt.Errorf("analyzers.yaml 条目 %s 无有效 groups", e.Slug)
+			return nil, nil, ekiterrors.Newf("analyzers.yaml 条目 %s 无有效 groups", e.Slug)
 		}
 		// 组→域必须一一对应（实弹审计）：findings 按组键归并回声明域，同名组被两个
 		// 域声明会串域解释/静默吞掉后声明域的检查面。
 		for _, g := range gs {
 			if prev, dup := packGroupOwner[g]; dup && prev != e.Slug {
-				return nil, nil, fmt.Errorf("analyzers.yaml 检查器组 %q 被 %s 与 %s 重复声明（组→域归并会串域）", g, prev, e.Slug)
+				return nil, nil, ekiterrors.Newf("analyzers.yaml 检查器组 %q 被 %s 与 %s 重复声明（组→域归并会串域）", g, prev, e.Slug)
 			}
 			packGroupOwner[g] = e.Slug
 		}
@@ -840,24 +841,24 @@ func loadSharedDefs(fsys fs.FS, packOf map[string]string, kwOwner map[string]kwF
 		}
 		def := &AgentDef{baseDir: "_shared"}
 		if err := yaml.Unmarshal(raw, def); err != nil {
-			return nil, nil, fmt.Errorf("_shared/%s 解析: %w", info.Name(), err)
+			return nil, nil, ekiterrors.Wrapf(err, "_shared/%s 解析", info.Name())
 		}
 		def.deriveSkills()
 		if def.Slug == "" {
-			return nil, nil, fmt.Errorf("_shared/%s: 缺少 slug", info.Name())
+			return nil, nil, ekiterrors.Newf("_shared/%s: 缺少 slug", info.Name())
 		}
 		packOf[def.Slug] = "_shared"
 		defs = append(defs, def)
 
 		entry := &RouteEntry{}
 		if err := yaml.Unmarshal(raw, entry); err != nil {
-			return nil, nil, fmt.Errorf("_shared/%s 路由段解析: %w", info.Name(), err)
+			return nil, nil, ekiterrors.Wrapf(err, "_shared/%s 路由段解析", info.Name())
 		}
 		entry.pack = "_shared"
 		if entry.Slug != "" && entry.RoutePriority != "" {
 			for _, kw := range append(slices.Clone(entry.RouteKeywords), entry.Symptoms...) {
 				if first, hit := kwOwner[kw]; hit && first.prio == entry.RoutePriority {
-					return nil, nil, fmt.Errorf("关键词/症状 %q 在 %s 与 _shared 同优先级 %s 重复（真歧义，校验失败）", kw, first.pack, entry.RoutePriority)
+					return nil, nil, ekiterrors.Newf("关键词/症状 %q 在 %s 与 _shared 同优先级 %s 重复（真歧义，校验失败）", kw, first.pack, entry.RoutePriority)
 				}
 			}
 			entries = append(entries, entry)
@@ -870,17 +871,17 @@ func loadSharedDefs(fsys fs.FS, packOf map[string]string, kwOwner map[string]kwF
 // 逃逸拦截（FS 化后这是用户输入，embed 时代不存在此攻击面）：fs.ValidPath + 禁 .. 与绝对路径。
 func resolveAsset(fsys fs.FS, def *AgentDef, ref string) (string, error) {
 	if ref == "" {
-		return "", fmt.Errorf("空路径引用")
+		return "", ekiterrors.New("空路径引用")
 	}
 	if strings.HasPrefix(ref, "/") || strings.Contains(ref, "..") || !fs.ValidPath(ref) {
-		return "", fmt.Errorf("非法路径引用 %q（禁绝对路径与 ..）", ref)
+		return "", ekiterrors.Newf("非法路径引用 %q（禁绝对路径与 ..）", ref)
 	}
 	p := ref
 	if !strings.HasPrefix(ref, "_shared/") {
 		p = path.Join(def.baseDir, ref)
 	}
 	if _, err := fs.Stat(fsys, p); err != nil {
-		return "", fmt.Errorf("引用 %q 不存在", ref)
+		return "", ekiterrors.Newf("引用 %q 不存在", ref)
 	}
 	return p, nil
 }
@@ -929,7 +930,7 @@ func closureLock(reg *Registry, packOf map[string]string, dgs *diagSink) error {
 	for _, target := range platformChainEssentials {
 		def, ok := reg.Get(target)
 		if !ok {
-			return fmt.Errorf("平台执行链校验失败: 必需成员 %s 未注册（scheduler 硬编码直派，缺了链路必断；检查 _shared/ 包内容）", target)
+			return ekiterrors.Newf("平台执行链校验失败: 必需成员 %s 未注册（scheduler 硬编码直派，缺了链路必断；检查 _shared/ 包内容）", target)
 		}
 		if !def.Locked() {
 			f := false
@@ -948,7 +949,7 @@ func readYAML[T any](fsys fs.FS, p string) (T, error) {
 		return out, err
 	}
 	if err := yaml.Unmarshal(raw, &out); err != nil {
-		return out, fmt.Errorf("%s 解析: %w", p, err)
+		return out, ekiterrors.Wrapf(err, "%s 解析", p)
 	}
 	return out, nil
 }

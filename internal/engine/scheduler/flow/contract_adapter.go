@@ -23,7 +23,8 @@ package flow
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/cloudwego/eino/components/tool"
 
@@ -52,7 +53,7 @@ func (c *sessionCtx) CurrentStep() string { return c.sess.CurrentStep }
 
 func (c *sessionCtx) SetStatus(status string) error {
 	if !validSessionStatus(status) {
-		return fmt.Errorf("非法会话状态: %q", status)
+		return ekiterrors.Newf("非法会话状态: %q", status)
 	}
 	c.sess.Status = status
 	return nil
@@ -105,7 +106,7 @@ func (c *sessionCtx) SetField(key, value string) error {
 	default:
 		// fail-closed：未知键直接报错，绝不静默吞——
 		// 静默吞会让编排以为写成功了，状态在重启后消失且无人察觉。
-		return fmt.Errorf("宿主不认识的领域字段键: %q", key)
+		return ekiterrors.Newf("宿主不认识的领域字段键: %q", key)
 	}
 	return nil
 }
@@ -180,7 +181,7 @@ type mcpToolSet struct {
 func (s mcpToolSet) invokable() (tool.InvokableTool, error) {
 	inv, ok := s.bt.(tool.InvokableTool)
 	if !ok {
-		return nil, fmt.Errorf("工具 %v 不可调用（非 Invokable）", s.bt)
+		return nil, ekiterrors.Newf("工具 %v 不可调用（非 Invokable）", s.bt)
 	}
 	return inv, nil
 }

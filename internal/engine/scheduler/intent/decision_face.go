@@ -34,6 +34,8 @@ import (
 	"strings"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/oagentkit/textx/textutil"
 
 	agentkitrouter "github.com/oagentkit/agent/router"
@@ -247,14 +249,14 @@ func (r *IntentRouter) SetDecisionFace(spec DecisionFaceSpec) error {
 		return nil
 	case decisionModeShadow, decisionModeActive:
 	default:
-		return fmt.Errorf("decision.mode 非法: %q（off|shadow|active）", spec.Mode)
+		return ekiterrors.Newf("decision.mode 非法: %q（off|shadow|active）", spec.Mode)
 	}
 	if spec.Client == nil {
-		return fmt.Errorf("decision 模式已开但未装配客户端（base_url 未配？）")
+		return ekiterrors.New("decision 模式已开但未装配客户端（base_url 未配？）")
 	}
 	minConf := spec.MinConfidence
 	if minConf < 0 || minConf > 1 {
-		return fmt.Errorf("decision.min_confidence 非法: %v（0-1 闭区间；0=未配置，用缺省 %.2f）",
+		return ekiterrors.Newf("decision.min_confidence 非法: %v（0-1 闭区间；0=未配置，用缺省 %.2f）",
 			spec.MinConfidence, DefaultDecisionMinConfidence)
 	}
 	if minConf == 0 {

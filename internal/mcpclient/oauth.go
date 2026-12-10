@@ -19,9 +19,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"sync"
 	"time"
+
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/client/transport"
@@ -124,13 +125,13 @@ func (m *OAuthManager) CompleteCallback(ctx context.Context, code, state string)
 	p, ok := m.pending[state]
 	if !ok {
 		m.mu.Unlock()
-		return "", fmt.Errorf("授权单不存在或已过期（5 分钟有效），请重新发起授权")
+		return "", ekiterrors.New("授权单不存在或已过期（5 分钟有效），请重新发起授权")
 	}
 	if p.expires.Before(m.now()) {
 		delete(m.pending, state)
 		delete(m.bySrv, p.server)
 		m.mu.Unlock()
-		return "", fmt.Errorf("授权单已过期，请重新发起授权")
+		return "", ekiterrors.New("授权单已过期，请重新发起授权")
 	}
 	// 先核销再交换——ProcessAuthorizationResponse 内部亦校验并清空 expectedState，
 	// 双保险防重放；失败即整单作废重发起（避免半完成态卡住状态面）。
@@ -139,7 +140,7 @@ func (m *OAuthManager) CompleteCallback(ctx context.Context, code, state string)
 	m.mu.Unlock()
 
 	if err := p.handler.ProcessAuthorizationResponse(ctx, code, state, p.verifier); err != nil {
-		return p.server, fmt.Errorf("授权码交换失败: %w", err)
+		return p.server, ekiterrors.Wrap(err, "授权码交换失败")
 	}
 	if m.events != nil {
 		m.events("mcp_oauth_authorized", map[string]any{"server": p.server})

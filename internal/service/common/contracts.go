@@ -15,6 +15,8 @@ import (
 	"sort"
 	"strings"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
@@ -111,7 +113,7 @@ func ValidateSkillRanges(reg *agents.Registry, lib *skills.Library, overridden m
 				return fmt.Errorf("%s: 技能 %s %w", slug, ref.Name, err)
 			}
 			if !ok {
-				return fmt.Errorf("%s: 技能 %s 版本 %s 不满足声明区间 %q（挂摘覆盖可临时绕过；根治请改 agent.yaml 或升技能版本）",
+				return ekiterrors.Newf("%s: 技能 %s 版本 %s 不满足声明区间 %q（挂摘覆盖可临时绕过；根治请改 agent.yaml 或升技能版本）",
 					slug, ref.Name, lib.Describe(ref.Name).Version, ref.Version)
 			}
 		}
@@ -131,17 +133,17 @@ func ValidatePackDeps(metas []agents.PackMeta, lib *skills.Library,
 		}
 		for _, ref := range dep.Skills {
 			if !lib.Has(ref.Name) {
-				return nil, fmt.Errorf("包 %s depends_on 技能 %q 不存在（环境前提不成立）", meta.Dir, ref.Name)
+				return nil, ekiterrors.Newf("包 %s depends_on 技能 %q 不存在（环境前提不成立）", meta.Dir, ref.Name)
 			}
 			if ref.Version == "" {
 				continue
 			}
 			ok, err := skills.VersionInRange(lib.Describe(ref.Name).Version, ref.Version)
 			if err != nil {
-				return nil, fmt.Errorf("包 %s depends_on 技能 %s: %w", meta.Dir, ref.Name, err)
+				return nil, ekiterrors.Wrapf(err, "包 %s depends_on 技能 %s", meta.Dir, ref.Name)
 			}
 			if !ok {
-				return nil, fmt.Errorf("包 %s depends_on 技能 %s 版本 %s 不满足区间 %q",
+				return nil, ekiterrors.Newf("包 %s depends_on 技能 %s 版本 %s 不满足区间 %q",
 					meta.Dir, ref.Name, lib.Describe(ref.Name).Version, ref.Version)
 			}
 		}

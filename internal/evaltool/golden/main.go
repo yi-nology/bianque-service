@@ -36,6 +36,8 @@ import (
 	"strings"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/oagentkit/runtime/procx"
 )
 
@@ -90,7 +92,7 @@ func str(m any, path ...string) string {
 func genEvalConfig(src string) (string, error) {
 	before, after, ok := strings.Cut(src, "\nauth:\n")
 	if !ok {
-		return "", fmt.Errorf("config-local 缺 auth 段，eval 前置假设漂移")
+		return "", ekiterrors.New("config-local 缺 auth 段，eval 前置假设漂移")
 	}
 	head, sep, tail := before, "\nauth:\n", after
 	// 剥既有 anon_quota 块（若有）——替换为单个 \n（吞掉块首换行须补回）

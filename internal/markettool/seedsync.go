@@ -24,6 +24,8 @@ import (
 	"sort"
 	"strings"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/oekit/pkg/encoding"
 	"gopkg.in/yaml.v3"
 )
@@ -63,7 +65,7 @@ func cmdSeedSync(args []string) error {
 	*hub = hubDir
 	seedRoot := filepath.Join(*repo, "internal", "agents", "seed")
 	if _, err := os.Stat(filepath.Join(seedRoot, "_shared")); err != nil {
-		return fmt.Errorf("seed 目录不存在：%s（--repo 指向扁鹊仓根）", seedRoot)
+		return ekiterrors.Newf("seed 目录不存在：%s（--repo 指向扁鹊仓根）", seedRoot)
 	}
 
 	// 基线（批次五百二十）：把「本地改过」变成可判事实——本地改过 + hub 也变
@@ -80,11 +82,11 @@ func cmdSeedSync(args []string) error {
 	for name := range strings.SplitSeq(*packs, ",") {
 		name = strings.TrimSpace(name)
 		if name == "" || name == "_shared" || strings.HasPrefix(name, "_") {
-			return fmt.Errorf("包名 %q 非法（保留名）", name)
+			return ekiterrors.Newf("包名 %q 非法（保留名）", name)
 		}
 		src := filepath.Join(*hub, "packs", name)
 		if _, err := os.Stat(filepath.Join(src, "pack.yaml")); err != nil {
-			return fmt.Errorf("hub 包 %s 缺 pack.yaml：%s", name, src)
+			return ekiterrors.Newf("hub 包 %s 缺 pack.yaml：%s", name, src)
 		}
 		dst := filepath.Join(seedRoot, name)
 		// 基线键是 seed 根相对路径；规划函数按包内相对路径查，故先切出本包的子表。
@@ -137,7 +139,7 @@ func cmdSeedSync(args []string) error {
 	// 新包永远关在锁外（chain-starter 首发 3 条全漏，pack-lint 只对锁内条目验哈希，
 	// 缺失方向不设防＝「seed 与锁漂移静默上车」在此复现）；apply 后必须重刷。
 	if err := writeSkillsLock(seedRoot); err != nil {
-		return fmt.Errorf("skills-lock 写入失败: %w", err)
+		return ekiterrors.Wrap(err, "skills-lock 写入失败")
 	}
 	for _, c := range conflicts {
 		fmt.Println("  " + c.String())
@@ -180,11 +182,11 @@ func cmdSeedSync(args []string) error {
 		oldBase = base.Files
 	}
 	if err := writeSeedBase(seedRoot, refreshSeedBase(seedRoot, *hub, packNames, oldBase)); err != nil {
-		return fmt.Errorf("基线写入失败: %w", err)
+		return ekiterrors.Wrap(err, "基线写入失败")
 	}
 	// apply 后重刷：ADD/MOD 的文件此刻才在盘上，锁必须钉住新内容。
 	if err := writeSkillsLock(seedRoot); err != nil {
-		return fmt.Errorf("skills-lock 回刷失败: %w", err)
+		return ekiterrors.Wrap(err, "skills-lock 回刷失败")
 	}
 	fmt.Printf("\n已应用 %d 项（skills-lock.json 已刷新）。后续：go run ./cmd/pack-lint（内嵌 seed 校验）+ go build（seed 为 go:embed 须重编译）。\n", len(ops))
 	return nil

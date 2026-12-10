@@ -197,7 +197,7 @@ func (s *InventorySvc) SetMCPServerEnabled(ctx context.Context, server string, e
 	row.UpdatedBy = operator
 	row.UpdatedAt = time.Now()
 	if err := repo.UpsertMcpToggle(ctx, s.db, row); err != nil {
-		return fmt.Errorf("写启停状态失败: %w", err)
+		return ekiterrors.Wrap(err, "写启停状态失败")
 	}
 	if s.resync != nil {
 		// lock-callback: safe 组合根装配为 `experts.Resync`（专家面独立锁）——不取
@@ -248,18 +248,18 @@ func (s *InventorySvc) SetMCPServerGovernance(ctx context.Context, server string
 		return ekiterrors.NewNotFoundError(fmt.Sprintf("未配置的 MCP server: %s", server))
 	}
 	if u.Activated != nil && cfg.FromPack == "" {
-		return fmt.Errorf("server %s 为 conf 原生条目，激活归配置层（改 etc 后重启）", server)
+		return ekiterrors.Newf("server %s 为 conf 原生条目，激活归配置层（改 etc 后重启）", server)
 	}
 	if u.Credentials != nil {
 		if cfg.URL != "" {
-			return fmt.Errorf("server %s: url 传输不支持凭证引用（密钥走 headers $ENV）", server)
+			return ekiterrors.Newf("server %s: url 传输不支持凭证引用（密钥走 headers $ENV）", server)
 		}
 		for _, ref := range *u.Credentials {
 			typ, _, _ := strings.Cut(ref, ":")
 			// lock-callback: safe 组合根装配为 `credReg.Get(typ)`（只读查类型声明）——
 			// 不取 inventory.mu。
 			if s.credTypeOK != nil && !s.credTypeOK(typ) {
-				return fmt.Errorf("凭证引用 %q 类型未声明", ref)
+				return ekiterrors.Newf("凭证引用 %q 类型未声明", ref)
 			}
 		}
 	}
@@ -285,14 +285,14 @@ func (s *InventorySvc) SetMCPServerGovernance(ctx context.Context, server string
 	row.UpdatedBy = operator
 	row.UpdatedAt = time.Now()
 	if err := repo.UpsertMcpToggle(ctx, s.db, row); err != nil {
-		return fmt.Errorf("写治理覆盖失败: %w", err)
+		return ekiterrors.Wrap(err, "写治理覆盖失败")
 	}
 	// govApply 失败不回滚行：boot 与每次 reload 都重放覆盖层（最终一致），错误如实上抛
 	if s.govApply != nil {
 		// lock-callback: safe 组合根闭包 = 池换面 + `experts.Resync`（专家面独立锁）；
 		// inventory 侧只做**无锁赋值** SetMCPConf（见其锁序注释）——全程不取 inventory.mu。
 		if err := s.govApply(ctx); err != nil {
-			return fmt.Errorf("治理生效失败（覆盖行已落库，reload/重启会重放收敛）: %w", err)
+			return ekiterrors.Wrap(err, "治理生效失败（覆盖行已落库，reload/重启会重放收敛）")
 		}
 	}
 	s.emit("mcp_governance", "info", map[string]any{
@@ -310,7 +310,7 @@ const McpToolUnlimited = "(全部工具)"
 func (s *InventorySvc) MCPServers(ctx context.Context) ([]McpRow, error) {
 	snap := s.store.Load()
 	if snap == nil {
-		return nil, fmt.Errorf("引擎快照未就绪")
+		return nil, ekiterrors.New("引擎快照未就绪")
 	}
 	lin := s.lineageView()
 	granted := map[string][]string{}

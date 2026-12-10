@@ -76,11 +76,11 @@ func (s *AttachmentSvc) Save(ctx context.Context, filename, mimeType, creator st
 	rel := fmt.Sprintf("%s__%s", fileID, name)
 	abs := filepath.Join(s.cfg.Dir, rel)
 	if err := os.MkdirAll(s.cfg.Dir, 0o755); err != nil {
-		return nil, fmt.Errorf("附件目录创建失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "附件目录创建失败")
 	}
 	f, err := os.CreateTemp(s.cfg.Dir, "upload-*")
 	if err != nil {
-		return nil, fmt.Errorf("附件暂存失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "附件暂存失败")
 	}
 	tmpName := f.Name()
 	defer os.Remove(tmpName) // rename 成功后 no-op
@@ -90,7 +90,7 @@ func (s *AttachmentSvc) Save(ctx context.Context, filename, mimeType, creator st
 		err = closeErr
 	}
 	if err != nil {
-		return nil, fmt.Errorf("附件写入失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "附件写入失败")
 	}
 	if s.cfg.MaxFileBytes > 0 && n > s.cfg.MaxFileBytes {
 		return nil, ekiterrors.NewBadRequestError(
@@ -106,7 +106,7 @@ func (s *AttachmentSvc) Save(ctx context.Context, filename, mimeType, creator st
 		Path:     rel,
 	}
 	if err := os.Rename(tmpName, abs); err != nil {
-		return nil, fmt.Errorf("附件落盘失败: %w", err)
+		return nil, ekiterrors.Wrap(err, "附件落盘失败")
 	}
 	if err := repo.CreateAttachment(ctx, s.db, att); err != nil {
 		_ = os.Remove(abs) // 库写失败不留孤儿文件
@@ -251,7 +251,7 @@ func (s *AttachmentSvc) OpenForDownload(ctx context.Context, fileID, creator str
 	}
 	f, err := os.Open(filepath.Join(s.cfg.Dir, row.Path))
 	if err != nil {
-		return nil, "", fmt.Errorf("附件读取失败: %w", err)
+		return nil, "", ekiterrors.Wrap(err, "附件读取失败")
 	}
 	return f, row.Filename, nil
 }

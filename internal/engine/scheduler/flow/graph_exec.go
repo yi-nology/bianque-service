@@ -26,6 +26,8 @@ import (
 	"strings"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/oagentkit/guardx/toolfail"
 	toolgatepolicy "github.com/oagentkit/toolgate/policy"
 	ekitretry "github.com/oekit/concurrency/retry"
@@ -93,7 +95,7 @@ type graphPlan struct {
 // 波次调度会死等一个永远不就绪的节点。
 func compileGraph(g *agents.GraphDef) (*graphPlan, error) {
 	if g == nil {
-		return nil, fmt.Errorf("图模型为空")
+		return nil, ekiterrors.New("图模型为空")
 	}
 	p := &graphPlan{
 		nodes:   make(map[string]*agents.GraphNode, len(g.Nodes)),
@@ -103,7 +105,7 @@ func compileGraph(g *agents.GraphDef) (*graphPlan, error) {
 	for i := range g.Nodes {
 		n := &g.Nodes[i]
 		if _, dup := p.nodes[n.ID]; dup {
-			return nil, fmt.Errorf("节点 id %q 重复", n.ID)
+			return nil, ekiterrors.Newf("节点 id %q 重复", n.ID)
 		}
 		p.nodes[n.ID] = n
 		// 入度先补零：根节点（无入边）也必须在表里，否则分层时找不到它，
@@ -112,10 +114,10 @@ func compileGraph(g *agents.GraphDef) (*graphPlan, error) {
 	}
 	for _, e := range g.Edges {
 		if _, ok := p.nodes[e.From]; !ok {
-			return nil, fmt.Errorf("边源节点 %q 不存在", e.From)
+			return nil, ekiterrors.Newf("边源节点 %q 不存在", e.From)
 		}
 		if _, ok := p.nodes[e.To]; !ok {
-			return nil, fmt.Errorf("边目标节点 %q 不存在", e.To)
+			return nil, ekiterrors.Newf("边目标节点 %q 不存在", e.To)
 		}
 		port := e.Port
 		if port == "" {
@@ -158,7 +160,7 @@ func compileGraph(g *agents.GraphDef) (*graphPlan, error) {
 		}
 	}
 	if placed != len(p.nodes) {
-		return nil, fmt.Errorf("图存在环（节点 %d/%d 无法分层）", len(p.nodes)-placed, len(p.nodes))
+		return nil, ekiterrors.Newf("图存在环（节点 %d/%d 无法分层）", len(p.nodes)-placed, len(p.nodes))
 	}
 	return p, nil
 }
@@ -614,7 +616,7 @@ func (e *Engine) graphRunWithRetry(ctx context.Context, sess *model.Session, top
 		}
 		if out.err == nil {
 			// failed 必须带错误：否则上游看不到失败、不会重试（且错误链断了）。
-			out.err = fmt.Errorf("节点 %s 失败（无错误详情）", node.ID)
+			out.err = ekiterrors.Newf("节点 %s 失败（无错误详情）", node.ID)
 			last.err = out.err
 		}
 		return out, out.err
@@ -759,7 +761,7 @@ func (e *Engine) runGraphNodeOnce(ctx context.Context, sess *model.Session, topI
 	if gateErr != nil {
 		out.status = "failed"
 		out.blocked = true
-		out.err = fmt.Errorf("依赖门读取失败（未知≠满足）: %w", gateErr)
+		out.err = ekiterrors.Wrap(gateErr, "依赖门读取失败（未知≠满足）")
 		out.reports = append(out.reports, nst.Chain...)
 		e.pubChainNode(sess, nst, node.ID, node.GraphNodeType(), "blocked", map[string]any{"error": gateErr.Error()})
 		return e.applyNodeErrPolicy(node, out, hasFailEdge, nst, vars, sess)
@@ -767,7 +769,7 @@ func (e *Engine) runGraphNodeOnce(ctx context.Context, sess *model.Session, topI
 	if len(missing) > 0 {
 		out.status = "failed"
 		out.blocked = true
-		out.err = fmt.Errorf("依赖产物缺失: %s", strings.Join(missing, "、"))
+		out.err = ekiterrors.Newf("依赖产物缺失: %s", strings.Join(missing, "、"))
 		out.reports = append(out.reports, nst.Chain...)
 		e.pubChainNode(sess, nst, node.ID, node.GraphNodeType(), "blocked", map[string]any{"missing": missing})
 		return e.applyNodeErrPolicy(node, out, hasFailEdge, nst, vars, sess)
@@ -789,7 +791,7 @@ func (e *Engine) runGraphNodeOnce(ctx context.Context, sess *model.Session, topI
 		if rep == nil {
 			// 降级占位（runAgentNode 内部已落 degraded 报告与节点事件）。
 			out.status = "failed"
-			out.err = fmt.Errorf("agent 节点 %s 降级: %w", node.ID, execErr)
+			out.err = ekiterrors.Wrapf(execErr, "agent 节点 %s 降级", node.ID)
 		} else {
 			vars.SetReport(node.ID, rep)
 			out.resumeRef, out.resumeRep = node.Agent, rep
@@ -817,7 +819,7 @@ func (e *Engine) runGraphNodeOnce(ctx context.Context, sess *model.Session, topI
 			out.resumeRef, out.resumeRep = node.Tool, rep
 		} else {
 			out.status = "failed"
-			out.err = fmt.Errorf("tool 节点 %s 降级: %w", node.ID, execErr)
+			out.err = ekiterrors.Wrapf(execErr, "tool 节点 %s 降级", node.ID)
 		}
 	case agents.GraphNodeCondition:
 		caseID, unresolved := e.evalGraphCondition(sess, node, nst, vars)
@@ -842,7 +844,7 @@ func (e *Engine) runGraphNodeOnce(ctx context.Context, sess *model.Session, topI
 		if !ok {
 			// 驳回/超时：runApprovalNode 已置 nst.Aborted（链终止语义）——回传给主状态。
 			out.status = "failed"
-			out.err = fmt.Errorf("approval 节点 %s 未通过", node.ID)
+			out.err = ekiterrors.Newf("approval 节点 %s 未通过", node.ID)
 			out.abort = nst.Aborted
 			return out
 		}
@@ -864,7 +866,7 @@ func (e *Engine) runGraphNodeOnce(ctx context.Context, sess *model.Session, topI
 		out.reports = append(out.reports, nst.Chain...)
 		if rep == nil {
 			out.status = "failed"
-			out.err = fmt.Errorf("chain 节点 %s 失败: %w", node.ID, execErr)
+			out.err = ekiterrors.Wrapf(execErr, "chain 节点 %s 失败", node.ID)
 		} else {
 			vars.SetReport(node.ID, rep)
 			out.resumeRef, out.resumeRep = ref, rep
@@ -880,7 +882,7 @@ func (e *Engine) runGraphNodeOnce(ctx context.Context, sess *model.Session, topI
 		out.reports = append(out.reports, nst.Chain...)
 	default:
 		out.status = "failed"
-		out.err = fmt.Errorf("未知节点类型 %q", node.Type)
+		out.err = ekiterrors.Newf("未知节点类型 %q", node.Type)
 		return out
 	}
 

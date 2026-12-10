@@ -4,7 +4,7 @@ package flow
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
@@ -12,6 +12,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	ekiterrors "github.com/oekit/pkg/errors"
 	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
@@ -76,7 +77,7 @@ func (e *Engine) runToolNode(ctx context.Context, sess *model.Session, topID *ui
 	seq := st.NextSeq()
 	step, createErr, startErr := e.startChainStep(ctx, sess, topID, seq, node.Tool, "readonly")
 	if createErr != nil {
-		dr := rpt.DegradedReport(node.Tool, fmt.Errorf("工具节点建行失败: %v", createErr))
+		dr := rpt.DegradedReport(node.Tool, ekiterrors.Newf("工具节点建行失败: %v", createErr))
 		return &dr, "", createErr
 	}
 	stepID := step.ID
@@ -89,9 +90,9 @@ func (e *Engine) runToolNode(ctx context.Context, sess *model.Session, topID *ui
 		// 环节行收敛 failed，画布同词；指标按 degraded 上报（降级占位不阻塞他支）。
 		e.settleChainNode(ctx, sess, st, stepID, path, "tool",
 			stepRunning, stepFailed, node.Tool, reason, "degraded", "")
-		dr := rpt.DegradedReport(node.Tool, fmt.Errorf("%s", reason))
+		dr := rpt.DegradedReport(node.Tool, ekiterrors.Newf("%s", reason))
 		if cause == nil {
-			cause = fmt.Errorf("%s", reason)
+			cause = ekiterrors.Newf("%s", reason)
 		}
 		return &dr, "", cause
 	}

@@ -276,7 +276,7 @@ modules:
     managed: true
   - id: openaicompat
     roots: [internal/openaicompat]
-    requires: [model, service, conf, repo, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel, ext:github.com/yi-nology/gopkg] # OpenAI 兼容 chat/completions 形态（批次二百八十二）：
+    requires: [model, service, conf, repo, ext:github.com/oekit, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel, ext:github.com/yi-nology/gopkg] # OpenAI 兼容 chat/completions 形态（批次二百八十二）；ext:github.com/oekit = async.GoSafeLabeled（事件泵协程收口，深采第一波二）
     owner: platform                  # 协议面（投影/SSE/鉴权/等待）在 gopkg/openaicompat（批次五百七十一收编），本包只剩会话/事件两处宿主缝；缺省硬关+token 认证
     managed: true                    # （mcpserver 同治理口径）；不得上溯 engine/llm/agents（装配仅 run.go/run_http.go）
   - id: markettool

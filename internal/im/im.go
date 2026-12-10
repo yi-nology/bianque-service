@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oekit/concurrency/async"
 	ekitretry "github.com/oekit/concurrency/retry"
 	"gorm.io/gorm"
 
@@ -204,13 +205,13 @@ func (m *Manager) Run(ctx context.Context) error {
 	m.mu.Unlock()
 	for _, e := range fixed {
 		wg.Add(1)
-		go func(e *chanEntry) {
+		async.GoSafeLabeled("im.channel.start", func() {
 			defer wg.Done()
 			defer func() { m.mu.Lock(); e.running = false; m.mu.Unlock() }()
 			if err := e.ch.Start(ctx, m.HandleInbound); err != nil && ctx.Err() == nil {
 				fmt.Printf("[im] 通道 %s 退出: %v\n", e.ch.ID(), err) // stderr 语义（无 logger 依赖）
 			}
-		}(e)
+		})
 	}
 	<-ctx.Done()
 	wg.Wait()

@@ -16,10 +16,10 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/oagentkit/textx/textutil"
+	"github.com/oekit/concurrency/syncx"
 	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
@@ -61,13 +61,13 @@ func (r *Runner) DispatchExplore(ctx context.Context, sessionID, host, cluster s
 	if len(topics) == 0 {
 		return "", fmt.Errorf("dispatch_explore 需要至少 1 个非空勘探命题（上限 %d 个）", exploreMaxAspects)
 	}
-	findings := make([]exploreFinding, len(topics))
-	var wg sync.WaitGroup
-	for i, aspect := range topics {
-		wg.Add(1)
-		go func(i int, aspect string) {
-			defer wg.Done()
-			cctx, cancel := context.WithTimeout(ctx, exploreTimeout)
+	// FanInLimitCtx：受限并发扇出 + panic 收编进槽（槽位按 i 保序——渲染顺序
+	// 与 topics 一致）。容量闸「满即拒不排队」、单路超时、部分失败文案、
+	// 「全部失败才回错」四项语义逐项保留；ctx 经 OrBackground 透传取消。
+	slots := syncx.FanInLimitCtx(ctx, len(topics), len(topics),
+		func(fctx context.Context, i int) (exploreFinding, error) {
+			aspect := topics[i]
+			cctx, cancel := context.WithTimeout(fctx, exploreTimeout)
 			defer cancel()
 			// ⭐ 全局并发容量闸（批次五百五十）：准入**不排队**——满即拒，
 			//   不阻塞等待（排队会把「容量已满」变成「任务卡住」，用户无从分辨）。
@@ -75,8 +75,7 @@ func (r *Runner) DispatchExplore(ctx context.Context, sessionID, host, cluster s
 			//   全部失败才回错，部分失败以「勘探失败」行如实呈现）。
 			release, admitted := r.spawnCapacityState().acquire(cctx)
 			if !admitted {
-				findings[i] = exploreFinding{aspect: aspect, text: fmt.Sprintf("（勘探失败：%v）", spawnCapacityDeniedError(int(r.spawnCapacityState().limit), "explore"))}
-				return
+				return exploreFinding{aspect: aspect, text: fmt.Sprintf("（勘探失败：%v）", spawnCapacityDeniedError(int(r.spawnCapacityState().limit), "explore"))}, nil
 			}
 			defer release()
 			// 生命周期事件（批次二百四十一 笼子四补位）：每路勘探各一对 started/finished，
@@ -84,13 +83,14 @@ func (r *Runner) DispatchExplore(ctx context.Context, sessionID, host, cluster s
 			rep, err := r.runSpawned(cctx, sessionID, "platform/explore", "explore",
 				fmt.Sprintf("勘探命题：%s", aspect), aspect, host, cluster)
 			if err != nil {
-				findings[i] = exploreFinding{aspect: aspect, text: fmt.Sprintf("（勘探失败：%v）", err)}
-				return
+				return exploreFinding{aspect: aspect, text: fmt.Sprintf("（勘探失败：%v）", err)}, nil
 			}
-			findings[i] = exploreFinding{aspect: aspect, text: exploreDigest(rep)}
-		}(i, aspect)
+			return exploreFinding{aspect: aspect, text: exploreDigest(rep)}, nil
+		})
+	findings := make([]exploreFinding, len(slots))
+	for i, slot := range slots {
+		findings[i] = slot.Val
 	}
-	wg.Wait()
 	return renderExploreDigest(topics, findings, dropped), nil
 }
 

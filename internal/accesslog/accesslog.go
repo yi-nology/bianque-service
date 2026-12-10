@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/oekit/concurrency/async"
+
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/oekit/pkg/convert"
 	"github.com/oekit/pkg/stringx"
@@ -169,7 +171,7 @@ func (l *Logger) RunCleaner(ctx context.Context, retentionDays int) {
 	if retentionDays <= 0 {
 		retentionDays = 30
 	}
-	go func() {
+	async.GoSafeLabeled("accesslog.cleaner", func() {
 		t := time.NewTicker(6 * time.Hour)
 		defer t.Stop()
 		for {
@@ -182,7 +184,7 @@ func (l *Logger) RunCleaner(ctx context.Context, retentionDays int) {
 			case <-t.C:
 			}
 		}
-	}()
+	})
 }
 
 // clientIP 客户端 IP：与 handler 层共用上游 oekit/pkg/convert.ResolveClientIP

@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oekit/concurrency/async"
+
 	"github.com/oekit/pkg/sse"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/events"
@@ -169,7 +171,7 @@ func (s *runEventSource) Subscribe() (<-chan sse.Event, func()) {
 	ch, unsubBus := s.hub.Subscribe(s.runID)
 	out := make(chan sse.Event, sse.DefaultSubscriberBuffer)
 	done := make(chan struct{})
-	go func() {
+	async.GoSafeLabeled("extapi.runs.subscribe", func() {
 		defer close(out)
 		for {
 			select {
@@ -190,7 +192,7 @@ func (s *runEventSource) Subscribe() (<-chan sse.Event, func()) {
 				}
 			}
 		}
-	}()
+	})
 	var once sync.Once
 	return out, func() {
 		once.Do(func() {

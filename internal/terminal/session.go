@@ -22,6 +22,7 @@ import (
 	"github.com/creack/pty"
 	"github.com/oagentkit/runtime/procx"
 	"github.com/oagentkit/textx/textutil"
+	"github.com/oekit/concurrency/async"
 
 	"git.enjoye.top/enjoydream/bianque/tools/sshx"
 )
@@ -136,8 +137,8 @@ func startLocalPTY(id, shell string, cols, rows int, onOutput func(string), onEx
 		return nil, err
 	}
 	s := newSession(id, &ptyShell{f: f}, cmd, onOutput, onExit)
-	go s.readLoop()
-	go s.waitLoop()
+	async.GoSafeLabeled("terminal.readLoop", s.readLoop)
+	async.GoSafeLabeled("terminal.waitLoop", s.waitLoop)
 	return s, nil
 }
 
@@ -153,8 +154,8 @@ func startRemoteShell(id, host string, cols, rows int, onOutput func(string), on
 		return nil, err
 	}
 	s := newSession(id, &remoteShell{sess: sh, conn: conn, alive: true}, nil, onOutput, onExit)
-	go s.readLoop()
-	go s.remoteWaitLoop()
+	async.GoSafeLabeled("terminal.readLoop", s.readLoop)
+	async.GoSafeLabeled("terminal.remoteWaitLoop", s.remoteWaitLoop)
 	return s, nil
 }
 

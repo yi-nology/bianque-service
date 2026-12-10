@@ -40,6 +40,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
+	"github.com/oekit/concurrency/async"
 	"github.com/yi-nology/goagent-kernel/eventbus"
 	gkoai "github.com/yi-nology/gopkg/openaicompat"
 )
@@ -158,7 +159,7 @@ func (e *dbEventSource) Subscribe(sessionID string) (<-chan gkoai.Event, func())
 	bus, unsubBus := e.hub.Subscribe(sessionID)
 	out := make(chan gkoai.Event, 256)
 	done := make(chan struct{})
-	go func() {
+	async.GoSafeLabeled("openaicompat.events.pump", func() {
 		defer close(out)
 		var lastID uint64
 		for {
@@ -206,7 +207,7 @@ func (e *dbEventSource) Subscribe(sessionID string) (<-chan gkoai.Event, func())
 				}
 			}
 		}
-	}()
+	})
 	var once sync.Once
 	return out, func() {
 		once.Do(func() {

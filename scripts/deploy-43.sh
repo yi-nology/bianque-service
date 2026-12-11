@@ -14,14 +14,22 @@
 #     经 tnode10 100.64.0.1 可达）——那是 ARM64 测试集群，不是 bianque 43，上面零
 #     bianque release。别拿它当 43。
 #
-# 配方（2026-11-30 rev43 实弹验证）：
+# 配方（2026-11-30 rev43 实弹验证；2026-12-11 rev94 两坑订正）：
 #   Mac 四件套（make release-standalone + make -C tools cross + 证书束 + zoneinfo）
 #   → 装台改名（Dockerfile COPY 名硬编码 amd64，arm64 产物改名装台）
 #   → alpine:3.24.2 钉版（docker.io 不通 → daocloud 别名拉取回填 tag）
 #   → docker build -f deploy/compose/Dockerfile → save|gzip → scp（sha 双端一致闸）
-#   → ctr -n k8s.io import → helm upgrade bianque -n bianque /root/bq-chart
+#   → ctr -n k8s.io import → **ghcr 名重打**（chart 0.24.0 渲染
+#     ghcr.io/yi-nology/bianque-service:<tag>，本地导入名 docker.io/library/bianque
+#     对不上 ⇒ ImagePullBackOff ⇒ --wait 超时回滚，rev88/90/92 三连实弹）→
+#     **helm 前先从部署仓同步 chart 到 /root/bq-chart**（节点上残留 0.2.3 老 chart
+#     时升级=模板倒退，readyz 永不过——同因二次实弹）→
+#     helm upgrade bianque -n bianque /root/bq-chart
 #     --reuse-values --set image.tag=master-<sha> --wait --atomic
-#   （helm upgrade 必须带 chart 路径 /root/bq-chart——"requires 2 arguments" 实弹在案）
+#   （helm upgrade 必须带 chart 路径 /root/bq-chart——"requires 2 arguments" 实弹在案；
+#     43 的 helm 不认 --rollback-on-failure，只认 --atomic）
+#   ⚠ 集群在 GHCR 镜像 + chart 0.24.0 形态后，本地直发必须走本脚本（两坑已修），
+#     不要手工 helm upgrade /root/bq-chart——老 chart 残留是默认态。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -89,12 +97,29 @@ scp $SSH_OPTS "${TGZ}" "${REMOTE}:/tmp/bq43-image.tgz"
 REMOTE_SHA="$(ssh $SSH_OPTS "${REMOTE}" 'sha256sum /tmp/bq43-image.tgz' | awk '{print $1}')"
 [ "${LOCAL_SHA}" = "${REMOTE_SHA}" ] || die "sha 双端不一致"
 
-# ── 导入 + helm 发版 + 健康闸 ──
+# ── 导入 + ghcr 名重打 + chart 同步 + helm 发版 + 健康闸 ──
 log "ctr 导入 + helm upgrade"
+# chart 单源 = 部署仓 helm/bianque（服务仓内 deploy/helm/bianque 是 0.1.0 桩）：
+# 节点上 /root/bq-chart 默认残留老 chart（0.2.3 时代）——helm 前强制同步，否则
+# 升级会把模板倒退回老 chart（rev88/90 实弹：readyz 永不过 ⇒ 超时回滚）。
+CHART_SRC="${BQ_DEPLOY_CHART_SRC:-${ROOT}/../bianque-deploy/helm/bianque}"
+[ -f "${CHART_SRC}/Chart.yaml" ] || die "部署仓 chart 不在 ${CHART_SRC}——先 clone/检出 yi-nology/bianque"
+REMOTE_CVER="$(ssh $SSH_OPTS "${REMOTE}" 'grep -E "^version:" /root/bq-chart/Chart.yaml 2>/dev/null | awk "{print \$2}"')"
+LOCAL_CVER="$(awk '/^version:/{print $2}' "${CHART_SRC}/Chart.yaml")"
+if [ "${REMOTE_CVER}" != "${LOCAL_CVER}" ]; then
+  log "chart 同步：远端 ${REMOTE_CVER:-缺失} → ${LOCAL_CVER}"
+  tar czf "${STAGE}/bq-chart.tgz" -C "$(dirname "${CHART_SRC}")" "$(basename "${CHART_SRC}")"
+  scp $SSH_OPTS "${STAGE}/bq-chart.tgz" "${REMOTE}:/tmp/bq-chart.tgz"
+  ssh $SSH_OPTS "${REMOTE}" "cd /root && rm -rf bq-chart && tar xzf /tmp/bq-chart.tgz && mv \$(basename ${CHART_SRC}) bq-chart"
+fi
+# 镜像名重打：chart 0.24.0 渲染 ghcr.io/yi-nology/bianque-service:<tag>，而本地
+# 导入名是 docker.io/library/bianque:<tag>——不重打 = ImagePullBackOff（rev92 实弹：
+# --wait 15m 仍超时回滚；重打后 IfNotPresent 直取本地，秒级 Ready）。
 ssh $SSH_OPTS "${REMOTE}" "gzip -dc /tmp/bq43-image.tgz | ctr -n k8s.io images import - >/dev/null; \
+  ctr -n k8s.io images tag docker.io/library/bianque:${TAG} ghcr.io/yi-nology/bianque-service:${TAG} 2>/dev/null || true; \
   ctr -n k8s.io images ls | grep ${TAG} | head -1; \
   export KUBECONFIG=/etc/rancher/k3s/k3s.yaml; \
-  helm upgrade ${REL} -n ${NS} ${CHART} --reuse-values --set image.tag=${TAG} --wait --atomic | tail -2"
+  helm upgrade ${REL} -n ${NS} ${CHART} --reuse-values --set image.tag=${TAG} --wait --atomic --timeout 12m | tail -2"
 
 log "健康闸取证"
 ssh $SSH_OPTS "${REMOTE}" "export KUBECONFIG=/etc/rancher/k3s/k3s.yaml; \

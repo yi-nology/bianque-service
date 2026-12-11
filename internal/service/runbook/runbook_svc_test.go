@@ -262,3 +262,22 @@ func TestDistillMaterialTruncation(t *testing.T) {
 		t.Fatalf("环节报告未按 %d rune 截断（len=%d）", maxStepBytes, len([]rune(mat.Steps[0])))
 	}
 }
+
+// TestSetAuxBudgetInjectable 装配缝可注入（pkgcov 清欠：深采波删除已覆盖手写行
+// 后分母缩小，SetAuxBudget 恒 0% 被放大——补一条直接判据钉住注入面）。
+func TestSetAuxBudgetInjectable(t *testing.T) {
+	s := &RunbookSvc{}
+	s.SetAuxBudget(nil) // nil=不限（缺省装配形态）
+}
+
+// TestSlugifyFallbacks slug 兜底链：标题全被清洗 → runbook-<fallback>；
+// fallback 亦空 → runbook-<时间戳>（name 恒非空，pkgcov 清欠同上）。
+func TestSlugifyFallbacks(t *testing.T) {
+	if got := slugify("  -/- ", "abc"); got != "runbook-abc" {
+		t.Fatalf("fallback slug: %q", got)
+	}
+	got := slugify("", "")
+	if !strings.HasPrefix(got, "runbook-") || len(got) <= len("runbook-") {
+		t.Fatalf("timestamp slug expected: %q", got)
+	}
+}

@@ -120,3 +120,28 @@ func (f fakeKB) Retrieve(_ context.Context, _ string, _ int, _ rag.Filter) ([]ra
 func mkRef(typ, name string) MentionRef {
 	return MentionRef{Type: typ, Name: name}
 }
+
+// TestRenderBlockFileTruncated 超预算文本附件 = rune 对齐截断 + 尾注（TruncBytes
+// 收编后的分支判据：字节预算不变、多字节字符不切碎、预算外字节不外泄）。
+func TestRenderBlockFileTruncated(t *testing.T) {
+	svc, dir := fixture(t)
+	head := strings.Repeat("汉", InjectMaxBytes/3) // 全多字节：预算边界恰在字符中间
+	sentinel := "SENTINEL_BEYOND_BUDGET_尾"
+	body := head + sentinel
+	if err := os.WriteFile(filepath.Join(dir, "big.txt"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	row := &model.Attachment{FileID: "fid-big", SessionID: "s1", Creator: "alice",
+		Filename: "big.txt", MimeType: "text/plain", Kind: "text",
+		Size: int64(len(body)), Path: "big.txt"}
+	if err := svc.db.Create(row).Error; err != nil {
+		t.Fatal(err)
+	}
+	got := svc.RenderBlock(context.Background(), "s1", "查 [@file:fid-big]")
+	if !strings.Contains(got, "…（已截断，完整文件可通过平台下载）") {
+		t.Fatalf("truncation notice expected, got %q", got[:min(len(got), 120)])
+	}
+	if strings.Contains(got, "SENTINEL_BEYOND_BUDGET") {
+		t.Fatalf("bytes beyond budget must not leak into the block")
+	}
+}

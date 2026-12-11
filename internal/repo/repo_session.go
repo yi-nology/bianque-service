@@ -691,9 +691,12 @@ func chainRunQuery(ctx context.Context, db *gorm.DB, slug, status, q, owner stri
 		}
 	}
 	if q = strings.TrimSpace(q); q != "" {
-		like := "%" + strings.ToLower(q) + "%"
+		// LIKE 通配符转义单源 = gormx.LikeContains（q 含 %/_ 按**字面**匹配；q=% 不再
+		// 放大成全量——2026-12-11 43 回归电池实弹抓出，与 2026-09-22 安全批同族，
+		// 是 LIKE 单源化波的漏网之鱼；sqlite 须显式 ESCAPE 子句）。
+		like := strings.ToLower(gormx.LikeContains(q))
 		dbq = dbq.Where(
-			"LOWER(title) LIKE ? OR LOWER(case_id) LIKE ? OR LOWER(pinned_expert) LIKE ? OR LOWER(host) LIKE ?",
+			`LOWER(title) LIKE ? ESCAPE '\' OR LOWER(case_id) LIKE ? ESCAPE '\' OR LOWER(pinned_expert) LIKE ? ESCAPE '\' OR LOWER(host) LIKE ? ESCAPE '\'`,
 			like, like, like, like)
 	}
 	// 归属过滤（2026-10-23 安全评测补）：此前本查询**只按 entry 过滤** ⇒ 任意登录用户

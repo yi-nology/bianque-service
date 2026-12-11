@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oekit/gormx"
 	ekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/oekit/gormx/tenant"
@@ -147,8 +148,9 @@ func ListRequirementsPage(ctx context.Context, db *gorm.DB, opts RequirementList
 		q = q.Where("priority = ?", opts.PriorityFilter)
 	}
 	if opts.Q != "" {
-		like := "%" + strings.ToLower(strings.TrimSpace(opts.Q)) + "%"
-		q = q.Where("LOWER(title) LIKE ?", like)
+		// LIKE 通配符转义单源 = gormx.LikeContains（同 chainRunQuery，q=% 不放大）。
+		like := strings.ToLower(gormx.LikeContains(strings.TrimSpace(opts.Q)))
+		q = q.Where(`LOWER(title) LIKE ? ESCAPE '\'`, like)
 	}
 	if opts.Unassigned {
 		q = q.Where("owner = ''")

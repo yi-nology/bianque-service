@@ -20,6 +20,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"github.com/oekit/concurrency/async"
 	"github.com/oekit/gormx/tenant"
+	"github.com/oekit/pkg/contextx"
 	ekiterrors "github.com/oekit/pkg/errors"
 	"github.com/oekit/pkg/timex"
 	"github.com/yi-nology/goagent-kernel/eventbus"
@@ -565,14 +566,16 @@ func (s *ApprovalSvc) HasSamePlanHash(ctx context.Context, caseID, planHash stri
 
 // SweepExpired 周期扫描到期待批单（与会话级惰性判定的双保险；可测试注入短周期）。
 //
-// ⚠️ 刻意只静音 context.Canceled、**不换 contextx.IsCancellation**（批732 重裁定钉死）：
+// ⚠️ 只静音 context.Canceled、**不换 contextx.IsCancellation**（批732 钉死；pkg#650
+// 落地后 2026-12-11 收编即迁：窄变体 contextx.IsCanceled = errors.Is(err,
+// context.Canceled) 逐字，语义零变）：
 // 本方法的两个调用方传入的 ctx 都**没有 deadline**（scheduleExpiry 传 context.Background()，
 // 周期循环传 App 根 ctx）⇒ DeadlineExceeded 在这里只可能来自内层 DB 操作自己的超时
 // = 真故障，必须留日志；IsCancellation 连 DeadlineExceeded 一起静音 = 可观测性回退。
 // 「取消不是失败」的矩阵口径针对的是**本操作被取消**，这里不适用。
 func (s *ApprovalSvc) SweepExpired(ctx context.Context) {
 	if _, err := s.svc.SweepExpired(ctx); err != nil {
-		if !ekiterrors.Is(err, context.Canceled) {
+		if !contextx.IsCanceled(err) {
 			logging.For("approval").Warnf("到期审批扫描失败（本周期跳过）: %v", err)
 		}
 	}

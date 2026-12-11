@@ -4,7 +4,6 @@ package intent
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -12,6 +11,7 @@ import (
 
 	clarifykit "github.com/oagentkit/agent/clarify"
 	"github.com/oagentkit/textx/textutil"
+	"github.com/oekit/pkg/contextx"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 )
@@ -288,7 +288,7 @@ func (r *IntentRouter) ClassifyTail(ctx context.Context, input, lower string,
 			detail := "分类未过门槛/不可用，落确定性词表层"
 			// 超时/失败可区分（实弹审计）：LLM 挂满 60s 降级与一次普通低置信在决策树上
 			// 曾逐字节相同——超时是最需复盘的分支。
-			if errors.Is(err, context.DeadlineExceeded) {
+			if contextx.IsTimeout(err) {
 				detail = fmt.Sprintf("LLM 分类超时（%s），落确定性词表层", llmClassifyTimeout)
 			} else if err != nil {
 				detail = "LLM 分类失败：" + textutil.TruncEllipsis(err.Error(), 120)

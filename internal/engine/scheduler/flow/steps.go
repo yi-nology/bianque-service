@@ -12,6 +12,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	rpt "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/report"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
+	"github.com/oekit/pkg/contextx"
 	ekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/cloudwego/eino/components/tool"
@@ -257,7 +258,7 @@ func (e *Engine) RunAgentStep(ctx context.Context, sess *model.Session, parent *
 		// 拒绝，但 checksum 级错配不可自纠——整环降级待人工复核，审计可回放 violation 事件）。
 		if identityAborted.Load() {
 			runErr = ekiterrors.Wrap(runErr, "工具身份校验违规（checksum_mismatch），环节强制收敛待人工复核")
-		} else if ctx.Err() == nil && ekiterrors.Is(runErr, context.DeadlineExceeded) {
+		} else if ctx.Err() == nil && contextx.IsTimeout(runErr) {
 			// 超时强制收敛：区分于普通失败的明确话术（用户看到的报告卡/事件文案）。
 			// 有效上限=派发作用域覆盖（stepTimeoutFromCtx）优先，全局 StepTimeout 兜底。
 			limit := e.c.Deps().StepTimeout

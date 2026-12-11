@@ -6,7 +6,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -18,6 +17,7 @@ import (
 	"github.com/oekit/concurrency/loop"
 	"github.com/oekit/gormx/tenant"
 	"github.com/oekit/logx"
+	"github.com/oekit/pkg/contextx"
 
 	"github.com/oagentkit/guardx/logredact"
 
@@ -95,11 +95,13 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	// scope:replica — 天然多副本安全：唯一约束 (automation_id, fire_ts) 裁定唯一 winner
 	app.GoBackground("automation-timer", func(ctx context.Context) {
 		ctx = tenant.WithoutScope(ctx) // 批733豁免：后台=跨用户治理面（sweep/恢复/自动化的受众是全库行）
-		// 刻意只静音 Canceled、不换 contextx.IsCancellation（批732 重裁定钉死）：GoBackground
-		// 传的是 App 根 ctx（无 deadline，关停时 cancel）⇒ Canceled = 关停收场；而
-		// DeadlineExceeded 在这里只可能来自 backend.Start 内层操作自己的超时 = 真故障，
-		// 必须留日志（换 IsCancellation 会把它一起吞掉）。
-		if err := d.autoSvc.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+		// 只静音 Canceled、不静音 DeadlineExceeded（批732 钉死；pkg#650 落地后
+		// 2026-12-11 收编即迁：窄变体 contextx.IsCanceled = errors.Is(err,
+		// context.Canceled) 逐字，语义零变）：GoBackground 传的是 App 根 ctx
+		//（无 deadline，关停时 cancel）⇒ Canceled = 关停收场；而 DeadlineExceeded
+		// 在这里只可能来自 backend.Start 内层操作自己的超时 = 真故障，必须留日志
+		//（IsCancellation 连它一起吞 = 可观测性回退，仍不用）。
+		if err := d.autoSvc.Run(ctx); err != nil && !contextx.IsCanceled(err) {
 			d.log.Errorf("自动化定时消费退出: %v", err)
 		}
 	})

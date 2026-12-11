@@ -23,6 +23,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/oekit/pkg/contextx"
 )
 
 // clock 单调时钟源（time.Now 含单调读数，Sub 走单调时钟），测试可注入假时钟
@@ -252,7 +254,7 @@ func batchLocalStatus(host string, cmds []string, timeout, totalSec int, capByte
 			results = append(results, out)
 			timedOut = append(timedOut, false)
 		default:
-			if errors.Is(err, context.DeadlineExceeded) {
+			if contextx.IsTimeout(err) {
 				warnf("local cmd timed out after %.1fs: %q", cmdTimeout.Seconds(), c)
 				// 部分输出保留（Status 口径）；BatchLocal 包装层回退空串
 				results = append(results, out)

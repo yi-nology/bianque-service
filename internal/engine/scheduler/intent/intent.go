@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/oekit/pkg/contextx"
 	ekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/cloudwego/eino/components/model"
@@ -189,7 +190,7 @@ func (r *IntentRouter) classifyFollowupFace(ctx context.Context, input, lower, h
 	dec, err := rr.Classify(lctx, llmInput)
 	if err != nil {
 		detail := "分类未过门槛/不可用，落确定性路径"
-		if errors.Is(err, context.DeadlineExceeded) {
+		if contextx.IsTimeout(err) {
 			detail = fmt.Sprintf("追问轮选路超时（%s），落确定性路径", llmClassifyTimeout)
 		}
 		*trace = append(*trace, TraceNode{Layer: "llm", Label: "追问轮选路面", Detail: detail})

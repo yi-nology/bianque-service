@@ -29,11 +29,11 @@ package intent
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/oekit/pkg/contextx"
 	ekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/oagentkit/textx/textutil"
@@ -308,7 +308,7 @@ func (r *IntentRouter) classifyDecisionFace(ctx context.Context, input, lower st
 	elapsed := time.Since(start)
 	if err != nil {
 		detail := "决策模型调用失败：" + textutil.TruncEllipsis(err.Error(), 120)
-		if errors.Is(err, context.DeadlineExceeded) {
+		if contextx.IsTimeout(err) {
 			detail = fmt.Sprintf("决策模型超时（%s），回落 LLM 面", face.timeout)
 		}
 		metrics.ObserveDecision("error", elapsed.Seconds())

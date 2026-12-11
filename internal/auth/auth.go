@@ -220,17 +220,18 @@ func shareReaderBlocked(c *app.RequestContext) bool {
 // secret 同一语义）：校验通过即把 sub/role 注入上下文，handler 不再依赖 hertz-contrib
 // 中间件的内部存储取身份。
 //
-// ⚠️ 刻意不换 oekit/middleware.BearerTokenAuth/identity（批732 重裁定钉死；三条行为
-// 面，前提不变勿再议）：
-//  1. 框架把全部 401/403 渲染成固定文案 "unauthorized"/"forbidden"（mw v0.26.0
-//     auth.go:418-461 / identity.go:236-246 的 ErrorResp 恒定文本），丢掉本文件的用户
-//     可见诊断——「账户已停用」/「登录态已失效…请重新登录」/「必须先改初始密码」/
-//     「分享链接只读」；
-//  2. 容错模式（disabled 时带 Bearer 就解析、失败按匿名放行，隔离面靠它拿身份）无
-//     框架等价物——WithAuthDisabled 是纯放行不解析（mw auth.go:393-395 Disabled 分支
-//     直接 c.Next），迁过去隔离面丢身份；
-//  3. 缺 exp 返 400（fail-closed）被测试钉死（auth_test.go「缺 exp claim」用例），
-//     框架只有 401/403 两态，迁移即破钉。
+// ⚠️ 刻意不换 oekit/middleware.BearerTokenAuth/identity（批732 重裁定钉死）。
+// 复核 2026-12-11（批732 双议题落地核验）：原三条前提**已在 mw v0.27.0 全部闭合**
+// （middleware#356：①verifier 细节透传 ②WithAuthTolerant 可选认证 ③StatusCode()
+// 状态码面），但迁移评估撞上**第四缺口**——框架步骤 5/7 只注入自己的 Subject、
+// 无「验证后改写 ctx」钩子，本文件的 tenantCtx（批733 隔离面作用域值）进不了
+// 下游 ctx（verifier 只出 Subject 不出 ctx；wrapper 预验=同一凭据双跑）。已提
+// oekit/middleware#424（WithAuthContextEnricher），**#424 落地前维持现状**，
+// 落地后按「verifier 承担凭据+域规则 / enricher 承担作用域注入」收编即迁：
+//
+//	1.（已闭）固定文案丢诊断 → #356① %w 细节透传；
+//	2.（已闭）容错无等价物 → #356② WithAuthTolerant；
+//	3.（已闭）缺 exp 返 400 破钉 → #356③ StatusCode() 窄接口。
 //
 // 框架的「单一校验源」原则已采纳 = admit() 抽出两分支共用（本文件下方）。
 func (a *Authenticator) Middleware() app.HandlerFunc {

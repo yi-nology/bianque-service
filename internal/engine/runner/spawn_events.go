@@ -13,12 +13,12 @@ package runner
 import (
 	"context"
 	"fmt"
-	ekiterrors "github.com/oekit/pkg/errors"
 	"maps"
 	"sync/atomic"
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
+	"github.com/oekit/pkg/contextx"
 	"github.com/yi-nology/goagent-kernel/eventbus"
 	"github.com/yi-nology/goagent-kernel/protocol"
 )
@@ -115,7 +115,7 @@ func (r *Runner) runSpawned(ctx context.Context, sessionID, slug, mode, instruct
 	latency := time.Since(startedAt).Milliseconds()
 	if err != nil {
 		status := "error"
-		if ekiterrors.Is(err, context.DeadlineExceeded) {
+		if contextx.IsTimeout(err) {
 			status = "timeout"
 		}
 		r.spawnFinished(ctx, sessionID, slug, mode, spawnID, status, latency, err.Error())

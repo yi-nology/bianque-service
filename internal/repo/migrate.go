@@ -142,7 +142,7 @@ func runMigrations(ctx context.Context, db *gorm.DB) error {
 
 // applyOne 单笔事务：Up+账本行同落。
 func applyOne(ctx context.Context, db *gorm.DB, m Migration) error {
-	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	return gormx.InTransactionContext(ctx, db, func(tx *gorm.DB) error {
 		if err := m.Up(ctx, tx); err != nil {
 			return err
 		}
@@ -184,7 +184,7 @@ func MigrateDown(ctx context.Context, db *gorm.DB) error {
 		if m.Down == nil {
 			return ekiterrors.Newf("迁移 %d(%s) 不可逆（Down=nil）——回滚走备份还原，见 docs/UPGRADE_ROLLBACK_RUNBOOK.md", top, m.Name)
 		}
-		return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return gormx.InTransactionContext(ctx, db, func(tx *gorm.DB) error {
 			if err := m.Down(ctx, tx); err != nil {
 				return err
 			}

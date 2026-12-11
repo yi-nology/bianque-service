@@ -29,6 +29,7 @@ import (
 	"github.com/oagentkit/textx/textutil"
 	"github.com/oekit/gormx/tenant"
 	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/pagination"
 	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
@@ -793,9 +794,7 @@ func (s *ChainSvc) emitAudit(ctx context.Context, typ string, t *model.ChainTemp
 // status 精确筛选）。返回值附带「当前筛选总条数」与「当前 slug 下各状态计数」，
 // 运行记录页据此做真分页与筛选标签（不再拉 50 条在内存里假装全量）。
 func (s *ChainSvc) ChainRuns(ctx context.Context, v identity.Viewer, slug, status, q string, limit, offset int) ([]repo.SessionSummary, int64, map[string]int64, error) {
-	if limit <= 0 || limit > 100 {
-		limit = 20
-	}
+	limit = pagination.Policy{DefaultPageSize: 20, MaxPageSize: 100, OverMax: pagination.OverMaxFallback}.NormalizeLimit(limit)
 	if offset < 0 {
 		offset = 0
 	}

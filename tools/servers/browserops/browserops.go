@@ -36,6 +36,7 @@ import (
 	"github.com/chromedp/chromedp"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/oagentkit/textx/textutil"
+	"github.com/oekit/pkg/convert"
 )
 
 const (
@@ -322,21 +323,10 @@ func clampTimeout(raw string, def, cap time.Duration) (time.Duration, error) {
 	return d, nil
 }
 
+// clampInt 字符串入参 → 有界整数（解析口径单源 = oekit/pkg/convert，钳制用
+// builtin min/max；空串/非法串取缺省）。
 func clampInt(raw string, def, lo, hi int) int {
-	if strings.TrimSpace(raw) == "" {
-		return def
-	}
-	n, err := strconv.Atoi(strings.TrimSpace(raw))
-	if err != nil {
-		return def
-	}
-	if n < lo {
-		return lo
-	}
-	if n > hi {
-		return hi
-	}
-	return n
+	return max(lo, min(hi, convert.Str2Int(strings.TrimSpace(raw), def)))
 }
 
 func wantBool(raw string) bool {

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oekit/gormx"
 	ekiterrors "github.com/oekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -182,7 +183,7 @@ func ListAuditEvents(ctx context.Context, db *gorm.DB, typePrefix string, limit,
 	offset = ClampOffset(offset)
 	q := db.WithContext(ctx).Model(&model.Event{})
 	if typePrefix != "" {
-		q = q.Where(`type LIKE ? ESCAPE '\'`, escapeLike(typePrefix)+"%")
+		q = q.Where(`type LIKE ? ESCAPE '\'`, gormx.LikePrefix(typePrefix))
 	} else {
 		q = q.Where("type NOT IN ?", auditSessionFlowTypes)
 	}
@@ -238,9 +239,7 @@ func ParseEventTime(s string) (time.Time, error) {
 // 是拓扑事实）；start/end 为 0 视为无效区间由调用方先行拒绝。
 func ListEventsBetween(ctx context.Context, db *gorm.DB, sessionID string, start, end, after uint64, limit int) ([]model.Event, error) {
 	var out []model.Event
-	if limit <= 0 {
-		limit = 500
-	}
+	limit = clampLimitDefault(limit, 500)
 	err := db.WithContext(ctx).
 		Where("session_id = ? AND id >= ? AND id <= ? AND id > ?", sessionID, start, end, after).
 		Order("id ASC").Limit(limit).Find(&out).Error

@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/oekit/gormx"
 	ekiterrors "github.com/oekit/pkg/errors"
 
 	"gorm.io/gorm"
@@ -43,7 +44,7 @@ func FinalizeSessionStatus(ctx context.Context, db *gorm.DB, sessionID, to strin
 			return "", false, ekiterrors.Newf("非法会话状态迁移 %q→%q（session=%s）——见 model.SessionTransitions 白名单", f, to, sessionID)
 		}
 	}
-	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = gormx.InTransactionContext(ctx, db, func(tx *gorm.DB) error {
 		for _, f := range froms {
 			q := tx.Model(&model.Session{}).Where("session_id = ?", sessionID)
 			if f != "" {
@@ -93,7 +94,7 @@ func MarkFinalizeEventDelivered(ctx context.Context, db *gorm.DB, eventID string
 // 返回 false = 他路已接手（迁移零行，零写入）。
 func ReopenSessionDroppingFinalize(ctx context.Context, db *gorm.DB, sessionID, eventID string) (bool, error) {
 	var reopened bool
-	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := gormx.InTransactionContext(ctx, db, func(tx *gorm.DB) error {
 		res := tx.Model(&model.Session{}).
 			Where("session_id = ? AND status = ?", sessionID, model.SessionSucceeded).
 			Update("status", model.SessionCreated)

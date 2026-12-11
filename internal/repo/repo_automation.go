@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/oekit/gormx"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -90,7 +91,7 @@ func SetAutomationNext(ctx context.Context, db *gorm.DB, id string, next time.Ti
 func withAutomationAnchor(ctx context.Context, db *gorm.DB, id string, expect time.Time,
 	apply func(tx *gorm.DB) error) (bool, error) {
 	applied := false
-	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := gormx.InTransactionContext(ctx, db, func(tx *gorm.DB) error {
 		var a model.Automation
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Select("id", "next_run_at").Where("id = ?", id).First(&a).Error; err != nil {

@@ -20,6 +20,7 @@ import (
 	"fmt"
 
 	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/pagination"
 )
 
 // notFoundf 构造 404 业务错误（ekit BizError，handler 层 mw.Fail 直接按 HTTPCode 落 404）。
@@ -67,29 +68,33 @@ const (
 	pageMaxLimit     = 200
 )
 
+// limit 归一化单源 = pkg/pagination.Policy（家族库深采第五波）：三种口径与 Policy
+// 的超限语义一一对应——
+//   - default：非正取缺省、正数原样（**显式 MaxPageSize:-1** 表示不限上限；
+//     零值 0 会被 Policy 解释成包级默认 500，行为就变了）；
+//   - fallback：非正或越上限回落缺省；
+//   - cap：非正取缺省、越上限钳上限。
+func clampLimitDefault(limit, def int) int {
+	return pagination.Policy{DefaultPageSize: def, MaxPageSize: -1}.NormalizeLimit(limit)
+}
+
+func clampLimitFallback(limit, def, maxSize int) int {
+	return pagination.Policy{
+		DefaultPageSize: def, MaxPageSize: maxSize, OverMax: pagination.OverMaxFallback,
+	}.NormalizeLimit(limit)
+}
+
+func clampLimitCap(limit, def, maxSize int) int {
+	return pagination.Policy{DefaultPageSize: def, MaxPageSize: maxSize}.NormalizeLimit(limit)
+}
+
 // ClampLimitFallback 回落型 limit 钳制（审计事件/自动化运行历史）：非正或越上限 → 缺省 50。
 func ClampLimitFallback(limit int) int {
-	if limit <= 0 || limit > pageMaxLimit {
-		return pageDefaultLimit
-	}
-	return limit
+	return clampLimitFallback(limit, pageDefaultLimit, pageMaxLimit)
 }
 
 // ClampLimitCap 钳制型 limit（方案审批列表，idl 契约口径）：非正 → 缺省 50，越上限钳 200。
-func ClampLimitCap(limit int) int {
-	if limit <= 0 {
-		return pageDefaultLimit
-	}
-	if limit > pageMaxLimit {
-		return pageMaxLimit
-	}
-	return limit
-}
+func ClampLimitCap(limit int) int { return clampLimitCap(limit, pageDefaultLimit, pageMaxLimit) }
 
 // ClampOffset offset 非负钳制（负值在 SQL 层是错误而非空页）。
-func ClampOffset(offset int) int {
-	if offset < 0 {
-		return 0
-	}
-	return offset
-}
+func ClampOffset(offset int) int { return max(offset, 0) }

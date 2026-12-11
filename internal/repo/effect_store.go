@@ -814,9 +814,7 @@ type UncertainEffect struct {
 // 只列 identity 完整的行（Resource 缺失的行是存储侧损坏：重建不出合法 Action，
 // 交给人工，不在这里猜）。
 func (s *EffectStore) ListUncertainEffects(ctx context.Context, olderThan time.Time, limit int) ([]UncertainEffect, error) {
-	if limit <= 0 {
-		limit = 50
-	}
+	limit = clampLimitDefault(limit, 50)
 	var rows []model.EffectAction
 	if err := s.db.WithContext(ctx).
 		Where("uncertain = ? AND uncertain_at IS NOT NULL AND uncertain_at < ?",

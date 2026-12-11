@@ -6,9 +6,11 @@ package repo
 import (
 	"context"
 	"errors"
-	enc "github.com/oekit/pkg/encoding"
 	"strings"
 	"time"
+
+	"github.com/oekit/gormx"
+	enc "github.com/oekit/pkg/encoding"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"gorm.io/gorm"
@@ -69,7 +71,7 @@ func SupersedeMemoryAtom(ctx context.Context, db *gorm.DB, oldID uint64, next *m
 		}
 		return nil, err
 	}
-	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := gormx.InTransactionContext(ctx, db, func(tx *gorm.DB) error {
 		next.Signature = MemorySignature(next.SubjectKind, next.Subject, next.Kind, next.TeamID, next.Assertion)
 		if err := tx.Create(next).Error; err != nil {
 			return err

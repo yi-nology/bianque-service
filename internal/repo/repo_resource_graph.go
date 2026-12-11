@@ -89,9 +89,7 @@ type ResourceUsageRow struct {
 //
 // limit=行数上限（防大库全量展开——图谱面只需 Top N）。
 func ResourceUsageSince(ctx context.Context, db *gorm.DB, since time.Time, creator string, limit int) ([]ResourceUsageRow, error) {
-	if limit <= 0 {
-		limit = 200
-	}
+	limit = clampLimitDefault(limit, 200)
 	q := db.WithContext(ctx).Table("bq_case_step AS st").
 		Select("st.agent_slug AS agent, s.host AS host, s.cluster AS cluster, "+
 			"COUNT(DISTINCT st.session_id) AS sessions, COUNT(*) AS steps, "+

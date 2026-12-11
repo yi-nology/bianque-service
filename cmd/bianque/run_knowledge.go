@@ -14,11 +14,12 @@ import (
 	"time"
 
 	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/pagination"
 
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/oagentkit/rag"
 	"github.com/oagentkit/rag/milvus"
-	"github.com/oekit/concurrency/async"
+	"github.com/oekit/concurrency/fanout"
 	ekitretry "github.com/oekit/concurrency/retry"
 	"github.com/oekit/logx"
 	"github.com/oekit/pkg/encoding"
@@ -205,9 +206,7 @@ type teamScopeKB struct {
 }
 
 func (w *teamScopeKB) Retrieve(ctx context.Context, query string, topK int, filter rag.Filter) ([]rag.Chunk, error) {
-	if topK <= 0 {
-		topK = 5
-	}
+	topK = pagination.Policy{DefaultPageSize: 5, MaxPageSize: -1}.NormalizeLimit(topK)
 	team, scoped := "", false
 	if meta := mcpclient.RequestMetaFromCtx(ctx); meta != nil && w.teamOf != nil {
 		if sid, _ := meta[mcpclient.MetaSessionID].(string); sid != "" {
@@ -252,9 +251,7 @@ type packScopeKB struct {
 }
 
 func (w *packScopeKB) Retrieve(ctx context.Context, query string, topK int, filter rag.Filter) ([]rag.Chunk, error) {
-	if topK <= 0 {
-		topK = 5
-	}
+	topK = pagination.Policy{DefaultPageSize: 5, MaxPageSize: -1}.NormalizeLimit(topK)
 	sc := agents.AssetScopeFrom(ctx)
 	if sc == nil || len(sc.Packs) == 0 {
 		return w.inner.Retrieve(ctx, query, topK, filter)
@@ -300,9 +297,7 @@ type groupDedupKB struct {
 }
 
 func (g *groupDedupKB) Retrieve(ctx context.Context, query string, topK int, filter rag.Filter) ([]rag.Chunk, error) {
-	if topK <= 0 {
-		topK = 5
-	}
+	topK = pagination.Policy{DefaultPageSize: 5, MaxPageSize: -1}.NormalizeLimit(topK)
 	chunks, err := g.inner.Retrieve(ctx, query, topK*3, filter)
 	if err != nil {
 		return nil, err
@@ -534,65 +529,60 @@ func rescanMilvusIndex(ms milvusIndexer, dir string, maxFiles int, st *kbIndexSt
 	var mu sync.Mutex
 	n, skipped, fail := 0, 0, 0
 	lastSave := 0
-	sem := make(chan struct{}, 2)
-	var wg sync.WaitGroup
-	for _, c := range cands {
-		wg.Add(1)
-		cand := c
-		async.GoSafeLabeled("bootstrap.kb.reindex", func() {
-			c := cand
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			content, rerr := os.ReadFile(filepath.Join(dir, filepath.FromSlash(c.rel)))
-			if rerr != nil {
-				mu.Lock()
-				fail++
-				mu.Unlock()
-				return
-			}
-			sum := kbContentHash(string(content))
-			if st.get(c.rel) == sum {
-				mu.Lock()
-				skipped++
-				mu.Unlock()
-				return
-			}
-			// 退避骨架走 oekit/concurrency/retry（本仓其余重试同一原语）：手写
-			// time.Sleep 算式曾与注释漂移——同批的语义面装配那段写「2s/4s」实跑
-			// 4s/8s。指数退避按 Delay×2^(attempt-1) 给出 1s/2s，与注释一致。
-			ierr := ekitretry.Do(context.Background(), ekitretry.Config{
-				Attempts:    3,
-				Delay:       1 * time.Second,
-				Exponential: true,
-				Retryable:   transientIndexErr,
-			}, func(attempt int) error {
-				return ms.IndexQuiet(context.Background(), c.rel, string(content))
-			})
-			if ierr != nil {
-				log.Warnf("milvus 重索引失败: file=%s err=%v", c.rel, ierr)
-				mu.Lock()
-				fail++
-				mu.Unlock()
-				return
-			}
-			st.set(c.rel, sum)
+	// 扇出骨架走 oekit/concurrency/fanout（家族库深采第五波）：固定 2 worker、
+	// 逐项失败不扩散、panic 收编进项错误并经钩子留痕——裸 goroutine + 信号量 +
+	// WaitGroup 的手写形态就此退场。
+	_, _ = fanout.Map(context.Background(), cands, 2, func(_ context.Context, c candidate) (struct{}, error) {
+		content, rerr := os.ReadFile(filepath.Join(dir, filepath.FromSlash(c.rel)))
+		if rerr != nil {
 			mu.Lock()
-			n++
-			// 周期性台账落盘（每 100 件）：大语料首轮建索引是 30 分钟级窗口，中途
-			// 进程被杀（发版/主机颠簸重启）只丢最近一段进度而非全部重嵌。
-			if n-lastSave >= 100 {
-				lastSave = n
-				mu.Unlock()
-				if serr := st.save(); serr != nil {
-					log.Warnf("milvus 增量台账周期落盘失败（收尾再试）: %v", serr)
-				}
-			} else {
-				mu.Unlock()
-			}
+			fail++
+			mu.Unlock()
+			return struct{}{}, nil
+		}
+		sum := kbContentHash(string(content))
+		if st.get(c.rel) == sum {
+			mu.Lock()
+			skipped++
+			mu.Unlock()
+			return struct{}{}, nil
+		}
+		// 退避骨架走 oekit/concurrency/retry（本仓其余重试同一原语）：手写
+		// time.Sleep 算式曾与注释漂移——同批的语义面装配那段写「2s/4s」实跑
+		// 4s/8s。指数退避按 Delay×2^(attempt-1) 给出 1s/2s，与注释一致。
+		ierr := ekitretry.Do(context.Background(), ekitretry.Config{
+			Attempts:    3,
+			Delay:       1 * time.Second,
+			Exponential: true,
+			Retryable:   transientIndexErr,
+		}, func(attempt int) error {
+			return ms.IndexQuiet(context.Background(), c.rel, string(content))
 		})
-	}
-	wg.Wait()
+		if ierr != nil {
+			log.Warnf("milvus 重索引失败: file=%s err=%v", c.rel, ierr)
+			mu.Lock()
+			fail++
+			mu.Unlock()
+			return struct{}{}, nil
+		}
+		st.set(c.rel, sum)
+		mu.Lock()
+		n++
+		// 周期性台账落盘（每 100 件）：大语料首轮建索引是 30 分钟级窗口，中途
+		// 进程被杀（发版/主机颠簸重启）只丢最近一段进度而非全部重嵌。
+		if n-lastSave >= 100 {
+			lastSave = n
+			mu.Unlock()
+			if serr := st.save(); serr != nil {
+				log.Warnf("milvus 增量台账周期落盘失败（收尾再试）: %v", serr)
+			}
+		} else {
+			mu.Unlock()
+		}
+		return struct{}{}, nil
+	}, fanout.WithOnItemError(func(i int, err error) {
+		log.Warnf("milvus 重索引子任务 panic（已收编，不影响其余文件）: file=%s err=%v", cands[i].rel, err)
+	}))
 	if n > 0 || deleted > 0 {
 		if ferr := ms.Flush(context.Background()); ferr != nil {
 			log.Warnf("milvus 重索引批末 flush 失败（growing segments 已可检索，持久化待补）: %v", ferr)

@@ -82,9 +82,7 @@ func AdmissionBuckets(ctx context.Context, db *gorm.DB, since time.Time, limit i
 	if db == nil {
 		return nil, nil
 	}
-	if limit <= 0 {
-		limit = 20
-	}
+	limit = clampLimitDefault(limit, 20)
 	var out []AdmissionBucket
 	err := db.WithContext(ctx).Model(&model.AdmissionLog{}).
 		Select("scope, disposition, reason_code, cell, count(*) AS count").

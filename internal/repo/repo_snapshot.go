@@ -42,9 +42,7 @@ func SaveRequestSnapshot(ctx context.Context, db *gorm.DB, row *model.RequestSna
 
 // ListRequestSnapshots 按会话取存档（id 倒序=最新在前；limit≤0 缺省 snapshotKeepPerSession）。
 func ListRequestSnapshots(ctx context.Context, db *gorm.DB, sessionID string, limit int) ([]model.RequestSnapshot, error) {
-	if limit <= 0 {
-		limit = snapshotKeepPerSession
-	}
+	limit = clampLimitDefault(limit, snapshotKeepPerSession)
 	var out []model.RequestSnapshot
 	err := db.WithContext(ctx).Where("session_id = ?", sessionID).
 		Order("id DESC").Limit(limit).Find(&out).Error

@@ -271,7 +271,7 @@ func (s *TicketSourceSvc) pollSource(ctx context.Context, src *model.TicketSourc
 		if err != nil {
 			_ = repo.CreateTicketLink(ctx, s.db, &model.TicketLink{SourceSlug: src.Slug,
 				IssueKey: iss.Key, Status: "failed",
-				Error: err.Error()[:minInt(len(err.Error()), 255)], CreatedAt: time.Now(), UpdatedAt: time.Now()})
+				Error: err.Error()[:min(len(err.Error()), 255)], CreatedAt: time.Now(), UpdatedAt: time.Now()})
 			continue
 		}
 		// 产出会话随入口落团（批次一百零四）：源行挂了团队即 stamp——best-effort，
@@ -357,11 +357,4 @@ func orDefaultInt(v, def int) int {
 		return def
 	}
 	return v
-}
-
-func minInt(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }

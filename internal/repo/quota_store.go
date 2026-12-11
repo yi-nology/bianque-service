@@ -36,6 +36,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/oekit/gormx"
 	ekiterrors "github.com/oekit/pkg/errors"
 
 	"gorm.io/gorm"
@@ -121,7 +122,7 @@ func (s *QuotaStore) EnsureLimit(ctx context.Context, resource string, limit int
 	if limit < 0 {
 		return fmt.Errorf("%w: 配额上限不能为负（实得 %d）", scheduling.ErrInvalidConfig, limit)
 	}
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	return gormx.InTransactionContext(ctx, s.db, func(tx *gorm.DB) error {
 		// 用 Find + RowsAffected 而不是 Take：Take 的「未找到」会走 gorm 的错误日志，
 		// 而这里「没有行」是正常分支（首次登记），不是异常。
 		var rows []model.QuotaLedger

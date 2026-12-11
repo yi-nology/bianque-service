@@ -27,9 +27,7 @@ const KnowledgeSearchEventCap = 20000
 // 检索行为）。Go 侧再按 payload.tool 过滤出 search_knowledge——SQL 侧不做
 // payload 文本匹配（BLOB/bytea 不可移植）。
 func ListKnowledgeToolEventsSince(ctx context.Context, db *gorm.DB, since time.Time, limit int, creator string) ([]model.Event, error) {
-	if limit <= 0 {
-		limit = KnowledgeSearchEventCap
-	}
+	limit = clampLimitDefault(limit, KnowledgeSearchEventCap)
 	var out []model.Event
 	q := db.WithContext(ctx).Model(&model.Event{}).
 		Where("type IN ? AND created_at >= ?", []string{"tool_call", "tool_result"}, since)

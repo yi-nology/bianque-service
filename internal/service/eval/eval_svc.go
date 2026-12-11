@@ -19,6 +19,7 @@ import (
 	"gorm.io/gorm"
 
 	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/pagination"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -223,9 +224,7 @@ func (s *EvalSvc) GetSetCases(ctx context.Context, id uint64) ([]evalCase, error
 
 // ListRuns / GetRun / GetCaseResults 运行面。
 func (s *EvalSvc) ListRuns(ctx context.Context, limit int) ([]model.EvalRun, error) {
-	if limit <= 0 || limit > 100 {
-		limit = 50
-	}
+	limit = pagination.Policy{DefaultPageSize: 50, MaxPageSize: 100, OverMax: pagination.OverMaxFallback}.NormalizeLimit(limit)
 	return repo.ListEvalRuns(ctx, s.db, limit)
 }
 

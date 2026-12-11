@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/oagentkit/textx/textutil"
 	ekiterrors "github.com/oekit/pkg/errors"
 )
 
@@ -92,7 +93,7 @@ func cmdList(args []string) error {
 
 	if *jsonOut {
 		return emitJSON(listPayload{Schema: jsonSchema, Surface: surf,
-			Target: orDash(firstNonEmpty(tgt.API, tgt.Dest)), Plugins: notNil(rows)})
+			Target: orDash(textutil.FirstNonEmpty(tgt.API, tgt.Dest)), Plugins: notNil(rows)})
 	}
 	if len(rows) == 0 {
 		fmt.Println("本地面为空：没有任何已装包。")
@@ -160,12 +161,4 @@ func listFromDest(dest string) ([]listRow, error) {
 		rows = append(rows, row)
 	}
 	return rows, nil
-}
-
-// firstNonEmpty 两值取先非空（Target 字段用）。
-func firstNonEmpty(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }

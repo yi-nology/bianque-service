@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/oekit/gormx"
 	"gorm.io/gorm"
 )
 
@@ -26,7 +27,7 @@ func BindAttachments(ctx context.Context, db *gorm.DB, fileIDs []string, session
 	if len(fileIDs) == 0 {
 		return nil
 	}
-	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	return gormx.InTransactionContext(ctx, db, func(tx *gorm.DB) error {
 		return tx.Model(&model.Attachment{}).Where("file_id IN ?", fileIDs).
 			Update("session_id", sessionID).Error
 	})

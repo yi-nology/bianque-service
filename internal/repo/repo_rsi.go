@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/oekit/gormx"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -34,9 +35,7 @@ func GetRSITask(ctx context.Context, db *gorm.DB, id uint64) (*model.RSITask, er
 
 // ListRSITasks 最近任务（updated_at 倒序，limit 钳 1..200）。
 func ListRSITasks(ctx context.Context, db *gorm.DB, limit int) ([]model.RSITask, error) {
-	if limit <= 0 || limit > 200 {
-		limit = 50
-	}
+	limit = clampLimitFallback(limit, 50, 200)
 	var out []model.RSITask
 	err := db.WithContext(ctx).Order("updated_at desc, id desc").Limit(limit).Find(&out).Error
 	return out, err
@@ -82,7 +81,7 @@ func AdvanceRSITaskWithHistory(ctx context.Context, db *gorm.DB, id uint64, from
 		}
 	}
 	ok := false
-	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := gormx.InTransactionContext(ctx, db, func(tx *gorm.DB) error {
 		res := tx.Model(&model.RSITask{}).Where("id = ? AND state = ?", id, from).Updates(updates)
 		if res.Error != nil {
 			return res.Error
@@ -106,9 +105,7 @@ func AdvanceRSITaskWithHistory(ctx context.Context, db *gorm.DB, id uint64, from
 
 // ListRSITransitions 任务迁移历史（时间正序：故事线从提议到当前）。
 func ListRSITransitions(ctx context.Context, db *gorm.DB, taskID uint64, limit int) ([]model.RSITransition, error) {
-	if limit <= 0 || limit > 200 {
-		limit = 100
-	}
+	limit = clampLimitFallback(limit, 100, 200)
 	var out []model.RSITransition
 	err := db.WithContext(ctx).Where("task_id = ?", taskID).Order("id ASC").Limit(limit).Find(&out).Error
 	return out, err

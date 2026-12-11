@@ -296,9 +296,7 @@ func SessionStatesByRequirement(ctx context.Context, db *gorm.DB, reqIDs []strin
 // ListRequirementsSince 窗口内创建的需求（交付分析用；owner/team 作用域与列表同口径）。
 // cap 防大窗口全表：超过 cap 只取最近 cap 条（调用方明示窗口口径）。
 func ListRequirementsSince(ctx context.Context, db *gorm.DB, since time.Time, owner string, teamSlugs []string, cap int) ([]model.Requirement, error) {
-	if cap <= 0 || cap > 5000 {
-		cap = 2000
-	}
+	cap = clampLimitFallback(cap, 2000, 5000)
 	q := db.WithContext(ctx).Model(&model.Requirement{}).Where("created_at >= ?", since)
 	if owner != "" {
 		if len(teamSlugs) > 0 {

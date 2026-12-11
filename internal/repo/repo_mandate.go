@@ -106,9 +106,7 @@ func ListStaleMandates(ctx context.Context, db *gorm.DB, current string, limit i
 	if db == nil || current == "" {
 		return nil, nil
 	}
-	if limit <= 0 {
-		limit = 200
-	}
+	limit = clampLimitDefault(limit, 200)
 	var out []model.Mandate
 	err := db.WithContext(ctx).
 		Where("revoked_at IS NULL").

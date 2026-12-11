@@ -21,6 +21,7 @@ import (
 	"github.com/oekit/gormx/tenant"
 	mw "github.com/oekit/middleware/contrib"
 	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/pagination"
 	"github.com/oekit/pkg/timex"
 
 	"git.enjoye.top/enjoydream/bianque/internal/dialect"
@@ -997,9 +998,7 @@ func (s *UserSvc) CreateInvite(ctx context.Context, createdBy string) (*model.In
 
 // ListInvites 最近 limit 条邀请码。
 func (s *UserSvc) ListInvites(ctx context.Context, limit int) ([]model.InviteCode, error) {
-	if limit <= 0 || limit > 200 {
-		limit = 50
-	}
+	limit = pagination.Policy{DefaultPageSize: 50, MaxPageSize: 200, OverMax: pagination.OverMaxFallback}.NormalizeLimit(limit)
 	return repo.ListInvites(ctx, s.db, limit)
 }
 

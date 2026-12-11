@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oekit/gormx"
 	ekiterrors "github.com/oekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -172,7 +173,7 @@ func SetSessionModelProfile(ctx context.Context, db *gorm.DB, sessionID, profile
 // 事务边界不变（单事务 ⇒ crash 不会落在「状态已改、终报未写」的中间态）。
 func FinalizeSession(ctx context.Context, db *gorm.DB, sessionID, from, to, report string, reportJSON *string) (bool, error) {
 	var ok bool
-	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := gormx.InTransactionContext(ctx, db, func(tx *gorm.DB) error {
 		cols := finalColumns(report, reportJSON)
 		cols["status"] = to
 		q := tx.Model(&model.Session{}).Where("session_id = ?", sessionID)
@@ -834,7 +835,7 @@ var keepSessionRefTables = []string{
 // DeleteSessionCascade 终态会话硬删（列表清理用）：级联清全部会话派生表（清单见
 // cascadeSessionTables），单事务——半删状态比不删更糟。仅终态可删的校验在 service 层。
 func DeleteSessionCascade(ctx context.Context, db *gorm.DB, sessionID string) error {
-	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	return gormx.InTransactionContext(ctx, db, func(tx *gorm.DB) error {
 		// 产物版本经 artifact_id 关联（无 session_id 列），先查后删。
 		var artifactIDs []string
 		if err := tx.Model(&model.Artifact{}).Where("session_id = ?", sessionID).

@@ -93,7 +93,7 @@ func getJSON(ctx context.Context, src *Source, path string) string {
 	if src == nil || src.URL == "" {
 		return result.Marshal(map[string]string{"error": "数据源未配置（BQ_DATASOURCES_CONFIG）"})
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, trimSlash(src.URL)+path, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(src.URL, "/")+path, nil)
 	if err != nil {
 		return result.Marshal(map[string]string{"error": err.Error()})
 	}
@@ -120,13 +120,6 @@ func getJSON(ctx context.Context, src *Source, path string) string {
 		return result.Marshal(map[string]string{"error": fmt.Sprintf("上游 %d: %.300s", resp.StatusCode, string(body))})
 	}
 	return string(body)
-}
-
-func trimSlash(u string) string {
-	for len(u) > 0 && u[len(u)-1] == '/' {
-		u = u[:len(u)-1]
-	}
-	return u
 }
 
 // Register 注册 10 个只读查询工具（未配置的数据源调用时如实报「未配置」——工具面稳定，

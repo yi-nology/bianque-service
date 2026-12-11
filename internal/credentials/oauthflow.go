@@ -8,7 +8,6 @@ package credentials
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -16,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	ekiencoding "github.com/oekit/pkg/encoding"
 	ekiterrors "github.com/oekit/pkg/errors"
 
 	ekituidgen "github.com/oekit/authx/uidgen"
@@ -76,8 +76,10 @@ func (f *Flow) AuthorizeURL(ctx context.Context, store *Store, instance, redirec
 	// state/PKCE verifier 随机源（批次四百七十九收编 uidgen.RandomHex 单源）。
 	state := ekituidgen.RandomHex(16)
 	verifier := ekituidgen.RandomHex(24)
+	// code_challenge = BASE64URL-ENCODE(SHA256(verifier))（RFC 7636 §4.2）：
+	// RawURL = 无填充 URL 安全字母表，编码内核单源 = oekit/pkg/encoding。
 	sum := sha256.Sum256([]byte(verifier))
-	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
+	challenge := ekiencoding.Base64RawURLEncodeBytes(sum[:])
 
 	f.mu.Lock()
 	f.gcLocked()

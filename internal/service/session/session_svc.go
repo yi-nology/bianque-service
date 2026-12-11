@@ -10,6 +10,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
 	"github.com/oekit/gormx/tenant"
 	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/pagination"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
@@ -716,9 +717,7 @@ func (s *SessionSvc) ListSummaries(ctx context.Context, limit int, v identity.Vi
 // projectFilter 非空=项目切片（0.23："none"=未归属；其余=project_id）。
 // 返回 items（≤limit 条）与 next_cursor（hasMore=false ⇒ 空串=已尽）。
 func (s *SessionSvc) ListSummariesPage(ctx context.Context, cursor string, limit int, teamFilter, projectFilter string, v identity.Viewer) ([]repo.SessionSummary, string, error) {
-	if limit <= 0 || limit > sessionListLimitMax {
-		limit = sessionListLimitDefault
-	}
+	limit = pagination.Policy{DefaultPageSize: sessionListLimitDefault, MaxPageSize: sessionListLimitMax, OverMax: pagination.OverMaxFallback}.NormalizeLimit(limit)
 	var cur *repo.SessionCursor
 	if cursor != "" {
 		c, err := repo.DecodeSessionCursor(cursor)

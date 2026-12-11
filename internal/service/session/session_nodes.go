@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/pagination"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
@@ -60,9 +61,7 @@ func (s *SessionSvc) SessionNodeEvents(ctx context.Context, sessionID, nodeID st
 	if row.EventIDStart == 0 || row.EventIDEnd == 0 || row.EventIDEnd < row.EventIDStart {
 		return nil, ekiterrors.NewNotFoundError("该节点无事件区间记录（历史产物或执行窗口未捕获）")
 	}
-	if limit <= 0 || limit > 2000 {
-		limit = 500
-	}
+	limit = pagination.Policy{DefaultPageSize: 500, MaxPageSize: 2000, OverMax: pagination.OverMaxFallback}.NormalizeLimit(limit)
 	evs, qerr := s.repos().Events.Between(ctx, sessionID, row.EventIDStart, row.EventIDEnd, after, limit)
 	if qerr != nil {
 		return nil, ekiterrors.Wrap(qerr, "读取节点事件失败")

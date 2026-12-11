@@ -2,9 +2,10 @@ package policyver
 
 import (
 	"encoding/json"
-	enc "github.com/oekit/pkg/encoding"
 	"maps"
 	"slices"
+
+	"github.com/oekit/pkg/canon"
 
 	"git.enjoye.top/enjoydream/bianque/internal/admission"
 )
@@ -112,8 +113,14 @@ func (s Surface) Canonical() []byte {
 }
 
 // Version 由规范形算出（同一 Surface 恒同值；不同规范形几乎不可能同值）。
+// 摘要内核单源 = oekit/pkg/canon.FacetDigest（48bit 十六进制）。
 func (s Surface) Version() Version {
-	return Version(enc.Sha256(string(s.Canonical()))[:12])
+	d, err := canon.FacetDigest(canon.Facet{Value: s.canonical()})
+	if err != nil {
+		// 规范形只含可序列化类型；失败是编程错误，不是运行期状况（与 Canonical 同）。
+		panic("policyver: canonical marshal: " + err.Error())
+	}
+	return Version(d)
 }
 
 // EffectiveAdmission 归一后的准入三格（观测面用）。
@@ -158,12 +165,12 @@ func (s Surface) FacetVersions() map[Facet]Version {
 
 // versionOf 单块规范形的短指纹（与总版本同长度口径，便于日志里并排看）。
 func versionOf(v any) Version {
-	b, err := json.Marshal(v)
+	d, err := canon.FacetDigest(canon.Facet{Value: v})
 	if err != nil {
 		// 规范形只含可序列化类型；失败是编程错误，不是运行期状况（与 Canonical 同）。
 		panic("policyver: facet marshal: " + err.Error())
 	}
-	return Version(enc.Sha256(string(b))[:12])
+	return Version(d)
 }
 
 // Diff 返回两版之间**变了哪几块**（按 Facets 顺序，空 = 同版）。

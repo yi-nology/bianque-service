@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oekit/gormx"
+	"github.com/oekit/pkg/pagination"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -96,6 +98,13 @@ const (
 	userPageSizeMax     = 200
 )
 
+// userPagePolicy 目录分页口径（缺省 50 / 上限 200，超限钳上限）——归一化与
+// offset 溢出保护单源 = pkg/pagination.Policy。
+var userPagePolicy = pagination.Policy{
+	DefaultPageSize: userPageSizeDefault,
+	MaxPageSize:     userPageSizeMax,
+}
+
 // ListUsersPage 账号目录分页查询（批次四百四十二）：返回**当页行 + 命中总数**
 // （两者同一 WHERE ⇒ 两数一致；分页面必须给 total，否则前端算不出总页数）。
 //
@@ -108,25 +117,17 @@ func ListUsersPage(ctx context.Context, db *gorm.DB, includeDisabled bool, keywo
 		q = q.Where("disabled_at IS NULL")
 	}
 	if kw := strings.TrimSpace(keyword); kw != "" {
-		// 通配符转义复用 repo/like.go 的 escapeLike（单源，2026-09-22 安全批）：
-		// 用户输入里的 %/_ 按**字面**匹配，否则搜 "%" 命中全部账号（分页被绕掉）。
-		q = q.Where(`username LIKE ? ESCAPE '\'`, "%"+escapeLike(kw)+"%")
+		// 通配符转义单源 = gormx.LikeContains（%/_ 按**字面**匹配；否则搜 "%"
+		// 命中全部账号，分页被绕掉）。
+		q = q.Where(`username LIKE ? ESCAPE '\'`, gormx.LikeContains(kw))
 	}
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
-	if page < 1 {
-		page = 1
-	}
-	if pageSize <= 0 {
-		pageSize = userPageSizeDefault
-	}
-	if pageSize > userPageSizeMax {
-		pageSize = userPageSizeMax
-	}
+	page, pageSize = userPagePolicy.Normalize(page, pageSize)
 	var out []model.User
-	err := q.Order("username ASC").Limit(pageSize).Offset((page - 1) * pageSize).Find(&out).Error
+	err := q.Order("username ASC").Limit(pageSize).Offset(userPagePolicy.Offset(page, pageSize)).Find(&out).Error
 	if err != nil {
 		return nil, 0, err
 	}

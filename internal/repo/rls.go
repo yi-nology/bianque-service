@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/oekit/gormx"
 	ekiterrors "github.com/oekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/tenantpolicy"
@@ -149,7 +150,7 @@ func InTenantContext(ctx context.Context, db *gorm.DB, tc TenantContext, fn func
 	if db == nil {
 		return ekiterrors.New("租户上下文事务失败: 数据库句柄为空")
 	}
-	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	return gormx.InTransactionContext(ctx, db, func(tx *gorm.DB) error {
 		if err := SetTenantContext(ctx, tx, tc); err != nil {
 			return err
 		}

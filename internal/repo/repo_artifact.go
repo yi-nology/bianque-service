@@ -6,6 +6,7 @@ import (
 	"context"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/oekit/gormx"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -32,7 +33,7 @@ func UpsertArtifact(ctx context.Context, db *gorm.DB, a *model.Artifact) (*model
 // AppendArtifactVersion 追加版本（seq = 当前 latest+1，行级锁语义由唯一索引兜底：
 // 并发同产物登记时后者撞 uq_artifact_version 报错——产物登记低频，不做重试编排）。
 func AppendArtifactVersion(ctx context.Context, db *gorm.DB, artifactID uint64, v *model.ArtifactVersion) error {
-	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	return gormx.InTransactionContext(ctx, db, func(tx *gorm.DB) error {
 		var head model.Artifact
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("id = ?", artifactID).First(&head).Error; err != nil {

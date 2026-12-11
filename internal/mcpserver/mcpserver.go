@@ -26,6 +26,7 @@ import (
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
+	"github.com/oekit/pkg/pagination"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
@@ -154,9 +155,7 @@ func (s *Server) registerTools() {
 
 func (s *Server) toolListSessions(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	limit := req.GetInt("limit", 20)
-	if limit <= 0 || limit > 100 {
-		limit = 20
-	}
+	limit = pagination.Policy{DefaultPageSize: 20, MaxPageSize: 100, OverMax: pagination.OverMaxFallback}.NormalizeLimit(limit)
 	rows, err := s.sessions.ListSummaries(ctx, limit, machineViewer())
 	if err != nil {
 		return serverkit.StructuredRawResult(result.BareError(err.Error())), nil

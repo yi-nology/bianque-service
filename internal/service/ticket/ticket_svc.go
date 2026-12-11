@@ -26,6 +26,7 @@ import (
 
 	"github.com/oagentkit/guardx/logredact"
 	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/pagination"
 
 	"git.enjoye.top/enjoydream/bianque/internal/egress"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
@@ -191,8 +192,6 @@ func (s *TicketSvc) SearchJiraIssues(ctx context.Context, t TicketTarget, jql st
 	if err := egress.Ticket(t.AllowLoopback).Check(t.BaseURL); err != nil {
 		return nil, ekiterrors.NewBadRequestError("base_url 被出站守卫拒绝: " + err.Error())
 	}
-	if maxResults <= 0 || maxResults > gkticket.MaxSearchMax {
-		maxResults = gkticket.DefaultSearchMax
-	}
+	maxResults = pagination.Policy{DefaultPageSize: gkticket.DefaultSearchMax, MaxPageSize: gkticket.MaxSearchMax, OverMax: pagination.OverMaxFallback}.NormalizeLimit(maxResults)
 	return s.clientFor(t).SearchJiraIssues(ctx, toTarget(t), jql, maxResults)
 }

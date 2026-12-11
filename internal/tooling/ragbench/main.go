@@ -32,6 +32,7 @@ import (
 	"github.com/oagentkit/rag"
 	"github.com/oagentkit/rag/milvus"
 	"github.com/oagentkit/textx/textutil"
+	"github.com/oekit/concurrency/fanout"
 	ekitretry "github.com/oekit/concurrency/retry"
 
 	"git.enjoye.top/enjoydream/bianque/internal/memstore"
@@ -328,51 +329,53 @@ func runIndex(ctx context.Context, store *milvus.Store, contents map[string]stri
 	}
 	sort.Strings(rels)
 
+	// 扇出骨架走 oekit/concurrency/fanout（家族库深采第五波）：固定 conc 个
+	// worker、逐项 panic 收编——裸 goroutine 的 panic 会打死整个基准进程。
 	var mu sync.Mutex
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, conc)
-	for _, rel := range rels {
-		wg.Add(1)
-		go func(rel string) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			ft0 := time.Now()
-			// 指数退避重试（口径单源 = oekit/concurrency/retry，批次四百七十九收编：
-			// 旧手搓 1s/2s 退避+sleep 不感知 ctx 取消；Retryable 只对频控错误重试）。
-			err := ekitretry.Do(ctx, ekitretry.Config{
-				Attempts:    3,
-				Delay:       time.Second,
-				Exponential: true,
-				Retryable:   func(err error) bool { return strings.Contains(err.Error(), "rate limit") },
-			}, func(int) error {
-				return store.IndexQuiet(ctx, rel, contents[rel])
-			})
-			ft := time.Since(ft0)
-			mu.Lock()
-			defer mu.Unlock()
-			st.perFileSum += ft
-			if err != nil {
-				st.fail++
-				if strings.Contains(err.Error(), "413") || strings.Contains(err.Error(), "512 tokens") {
-					st.tooLong++
-				}
-				if len(st.errSamples) < 10 {
-					st.errSamples = append(st.errSamples, fmt.Sprintf("%s: %v", rel, err))
-				}
-				return
+	_, _ = fanout.Map(ctx, rels, conc, func(_ context.Context, rel string) (struct{}, error) {
+		ft0 := time.Now()
+		// 指数退避重试（口径单源 = oekit/concurrency/retry，批次四百七十九收编：
+		// 旧手搓 1s/2s 退避+sleep 不感知 ctx 取消；Retryable 只对频控错误重试）。
+		err := ekitretry.Do(ctx, ekitretry.Config{
+			Attempts:    3,
+			Delay:       time.Second,
+			Exponential: true,
+			Retryable:   func(err error) bool { return strings.Contains(err.Error(), "rate limit") },
+		}, func(int) error {
+			return store.IndexQuiet(ctx, rel, contents[rel])
+		})
+		ft := time.Since(ft0)
+		mu.Lock()
+		defer mu.Unlock()
+		st.perFileSum += ft
+		if err != nil {
+			st.fail++
+			if strings.Contains(err.Error(), "413") || strings.Contains(err.Error(), "512 tokens") {
+				st.tooLong++
 			}
-			st.ok++
-			st.okFiles[rel] = true
-			for ln := range strings.SplitSeq(contents[rel], "\n") {
-				if len([]rune(ln)) > 512 {
-					st.longLine++
-					break
-				}
+			if len(st.errSamples) < 10 {
+				st.errSamples = append(st.errSamples, fmt.Sprintf("%s: %v", rel, err))
 			}
-		}(rel)
-	}
-	wg.Wait()
+			return struct{}{}, nil
+		}
+		st.ok++
+		st.okFiles[rel] = true
+		for ln := range strings.SplitSeq(contents[rel], "\n") {
+			if len([]rune(ln)) > 512 {
+				st.longLine++
+				break
+			}
+		}
+		return struct{}{}, nil
+	}, fanout.WithOnItemError(func(i int, err error) {
+		mu.Lock()
+		st.fail++
+		if len(st.errSamples) < 10 {
+			st.errSamples = append(st.errSamples, fmt.Sprintf("%s: %v", rels[i], err))
+		}
+		mu.Unlock()
+		log.Printf("索引子任务 panic（已收编）: file=%s err=%v", rels[i], err)
+	}))
 	ft0 := time.Now()
 	if ferr := store.Flush(ctx); ferr != nil {
 		log.Printf("批末 flush 失败（检索面仍可测 growing segments）: %v", ferr)
@@ -431,35 +434,40 @@ func loadOrGenParaphrases(work string, docs []doc, n int, llmURL, model, key str
 		jobs[i] = job{d: d, text: truncate(strings.TrimSpace(string(data)), 400)}
 	}
 
-	out := make([]qcase, 0, len(jobs))
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, 2)
+	valid := make([]job, 0, len(jobs))
 	for _, j := range jobs {
-		if j.text == "" {
-			continue
+		if j.text != "" {
+			valid = append(valid, j)
 		}
-		wg.Add(1)
-		go func(j job) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			q, gerr := genOneParaphrase(j.d.group, j.text, llmURL, model, key)
-			if gerr != nil || q == "" {
-				mu.Lock()
-				genFail++
-				if len(genErrSamples) < 5 {
-					genErrSamples = append(genErrSamples, fmt.Sprintf("%s: %v", j.d.rel, gerr))
-				}
-				mu.Unlock()
-				return
-			}
-			mu.Lock()
-			out = append(out, qcase{Family: "paraphrase", Query: q, Target: j.d.group})
-			mu.Unlock()
-		}(j)
 	}
-	wg.Wait()
+
+	out := make([]qcase, 0, len(valid))
+	var mu sync.Mutex
+	// 扇出骨架走 oekit/concurrency/fanout（家族库深采第五波）：固定 2 worker、
+	// 逐项 panic 收编并计入失败样本。
+	_, _ = fanout.Map(context.Background(), valid, 2, func(_ context.Context, j job) (struct{}, error) {
+		q, gerr := genOneParaphrase(j.d.group, j.text, llmURL, model, key)
+		if gerr != nil || q == "" {
+			mu.Lock()
+			genFail++
+			if len(genErrSamples) < 5 {
+				genErrSamples = append(genErrSamples, fmt.Sprintf("%s: %v", j.d.rel, gerr))
+			}
+			mu.Unlock()
+			return struct{}{}, nil
+		}
+		mu.Lock()
+		out = append(out, qcase{Family: "paraphrase", Query: q, Target: j.d.group})
+		mu.Unlock()
+		return struct{}{}, nil
+	}, fanout.WithOnItemError(func(i int, err error) {
+		mu.Lock()
+		genFail++
+		if len(genErrSamples) < 5 {
+			genErrSamples = append(genErrSamples, fmt.Sprintf("%s: %v", valid[i].d.rel, err))
+		}
+		mu.Unlock()
+	}))
 	if len(out) == 0 {
 		return nil, genFail, genErrSamples, ekiterrors.Newf("LLM 改写零产出（失败 %d，样本 %v）", genFail, genErrSamples)
 	}

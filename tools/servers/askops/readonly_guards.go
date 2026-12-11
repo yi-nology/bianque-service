@@ -684,11 +684,7 @@ func keyList(m map[string]bool) string {
 	return strings.Join(keys, "/")
 }
 
-func cloneMap(m map[string]bool) map[string]bool {
-	out := make(map[string]bool, len(m))
-	maps.Copy(out, m)
-	return out
-}
+func cloneMap(m map[string]bool) map[string]bool { return maps.Clone(m) }
 
 // ---- 执行与结果 ----
 

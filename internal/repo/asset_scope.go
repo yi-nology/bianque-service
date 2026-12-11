@@ -5,6 +5,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/oekit/gormx"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -26,7 +27,7 @@ func ListUserAssetToggles(ctx context.Context, db *gorm.DB, username string) ([]
 // 全允许）。只删本层——管理员层与本人层互不覆盖。toggles 的 Username/Layer 由本函数
 // 按入参覆写（防调用方拼错层键把行写进别人名下）。
 func ReplaceUserAssetToggles(ctx context.Context, db *gorm.DB, username, layer string, toggles []model.UserAssetToggle) error {
-	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	return gormx.InTransactionContext(ctx, db, func(tx *gorm.DB) error {
 		if err := tx.Where("username = ? AND layer = ?", username, layer).
 			Delete(&model.UserAssetToggle{}).Error; err != nil {
 			return err

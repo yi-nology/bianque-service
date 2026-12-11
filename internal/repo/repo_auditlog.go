@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/oekit/gormx"
 	"github.com/oekit/pkg/auditchain"
 	"gorm.io/gorm"
 
@@ -121,7 +122,7 @@ func ListAuditLogs(ctx context.Context, db *gorm.DB, f AuditLogFilter) ([]model.
 		q = q.Where("actor = ?", f.Actor)
 	}
 	if f.ActionPrefix != "" {
-		q = q.Where(`action LIKE ? ESCAPE '\'`, escapeLike(f.ActionPrefix)+"%")
+		q = q.Where(`action LIKE ? ESCAPE '\'`, gormx.LikePrefix(f.ActionPrefix))
 	}
 	if !f.From.IsZero() {
 		q = q.Where("ts >= ?", f.From)
@@ -223,9 +224,7 @@ func (s *auditRowSource) Next() (auditchain.Record, error) {
 
 // ListAuditLogsAfter 外发取批（ID 升序，游标之后）。
 func ListAuditLogsAfter(ctx context.Context, db *gorm.DB, afterID uint64, limit int) ([]model.AuditLog, error) {
-	if limit <= 0 {
-		limit = 200
-	}
+	limit = clampLimitDefault(limit, 200)
 	var out []model.AuditLog
 	err := db.WithContext(ctx).Where("id > ?", afterID).Order("id ASC").Limit(limit).Find(&out).Error
 	return out, err

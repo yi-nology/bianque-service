@@ -13,6 +13,7 @@ import (
 	"time"
 
 	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/pagination"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -119,12 +120,7 @@ func (s *ReviewSvc) List(ctx context.Context, status string, limit int) ([]model
 	default:
 		return nil, ekiterrors.NewBadRequestError("status 非法（pending|approved|rejected|空）")
 	}
-	if limit <= 0 {
-		limit = 50
-	}
-	if limit > 200 {
-		limit = 200
-	}
+	limit = pagination.Policy{DefaultPageSize: 50, MaxPageSize: 200}.NormalizeLimit(limit)
 	q := s.db.WithContext(ctx).Model(&model.KnowledgeReview{}).Order("created_at desc, id desc").Limit(limit)
 	if status != "" {
 		q = q.Where("status = ?", status)

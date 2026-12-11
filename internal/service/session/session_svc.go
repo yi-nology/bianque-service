@@ -193,8 +193,9 @@ func (s *SessionSvc) canView(ctx context.Context, sess *model.Session, v identit
 	if sess.Creator != "" && !model.IsMachineCreator(sess.Creator) && sess.Creator == v.Identity {
 		return true
 	}
-	// 团队共享（批次九十四，G2b）：team 非空的会话对同队成员开放（读；写仍限属主/admin
-	// ——CanManage 不放开）。登录身份才谈成员关系，匿名锚点（anon:*）不命中。
+	// 团队共享（批次九十四 G2b；团队共驾一期就地扩面）：team 非空的会话对同队成员
+	// 开放读，驾驶面（CanDrive）同步放开——写里仍留属主/admin 的只有破坏面（删除/
+	// 分享管理/挂摘团队，CanManage）。登录身份才谈成员关系，匿名锚点（anon:*）不命中。
 	if sess.TeamID != "" && v.LoggedIn() && s.teams != nil && s.teams.IsMember(ctx, sess.TeamID, v.Identity) {
 		return true
 	}
@@ -219,9 +220,11 @@ func (s *SessionSvc) CanView(ctx context.Context, sessionID string, v identity.V
 	return s.canView(ctx, sess, v), nil
 }
 
-// CanManage 会话写操作守卫（注入/取消/删除/目标/分享管理等）：属主或 admin（isolation
-// 关=旧全权语义）。与 canView 的差异：活跃分享只豁免读——「分享可见≠可写」，与分享页
-// 只读形态（dc45c51）对齐，堵住「知道 session_id 即可注入/删除」的写旁路。
+// CanManage 会话管理守卫（删除/分享管理/挂摘团队等破坏面与归属面）：属主或 admin
+// （isolation 关=旧全权语义）。与 canView 的差异：活跃分享只豁免读——「分享可见≠可写」，
+// 与分享页只读形态（dc45c51）对齐，堵住「知道 session_id 即可注入/删除」的写旁路。
+// 驾驶面（注入/暂停/目标/审批回答等共驾操作）走 CanDrive——同队成员放开（团队共驾
+// 一期，就地翻案批次九十四 G2b「写不放开」；破坏面仍收在本守卫：共驾≠拆船）。
 func (s *SessionSvc) CanManage(ctx context.Context, sessionID string, v identity.Viewer) (bool, error) {
 	sess, err := repo.GetSession(ctx, s.db, sessionID)
 	if err != nil {
@@ -231,6 +234,27 @@ func (s *SessionSvc) CanManage(ctx context.Context, sessionID string, v identity
 		return true, nil
 	}
 	return sess.Creator != "" && !model.IsMachineCreator(sess.Creator) && sess.Creator == v.Identity, nil
+}
+
+// CanDrive 会话驾驶守卫（注入/暂停/续跑/目标/队列/改名/审批回答等共驾端点）：属主、
+// admin 或**同队成员**（team 非空且 IsMember——镜像 canView 的团队分支；登录身份才谈
+// 成员关系，匿名与分享读者不命中，分享仍只读）。isolation 关=旧全权语义。
+// 破坏面（删除/分享管理/挂摘团队）不走此闸，仍限 CanManage 属主/admin。
+func (s *SessionSvc) CanDrive(ctx context.Context, sessionID string, v identity.Viewer) (bool, error) {
+	sess, err := repo.GetSession(ctx, s.db, sessionID)
+	if err != nil {
+		return false, err
+	}
+	if !s.isolation || v.Admin() {
+		return true, nil
+	}
+	if sess.Creator != "" && !model.IsMachineCreator(sess.Creator) && sess.Creator == v.Identity {
+		return true, nil
+	}
+	if sess.TeamID != "" && v.LoggedIn() && s.teams != nil && s.teams.IsMember(ctx, sess.TeamID, v.Identity) {
+		return true, nil
+	}
+	return false, nil
 }
 
 // CanViewCase 案例报告可见守卫（/cases/:case_id/report）：按 case_id 定位会话后走

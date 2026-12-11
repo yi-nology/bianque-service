@@ -112,9 +112,19 @@ func TestSessionTeamScope(t *testing.T) {
 	if ok, _ := sessions.CanView(ctx, sess.SessionID, vAdmin); !ok {
 		t.Fatal("admin 恒可见")
 	}
-	// 写守卫不放开：同队 bob 不可摘团队/注入走 CanManage 原语义
+	// 驾驶面放开（团队共驾一期）：同队 bob 可共驾（CanDrive），破坏面/归属面
+	// 仍限属主/admin（CanManage：摘团队/删除/分享管理不放）——共驾≠拆船。
+	if ok, _ := sessions.CanDrive(ctx, sess.SessionID, vBob); !ok {
+		t.Fatal("同队成员应可共驾（CanDrive）")
+	}
 	if ok, _ := sessions.CanManage(ctx, sess.SessionID, vBob); ok {
-		t.Fatal("团队共享只豁免读，写仍限属主/admin")
+		t.Fatal("破坏面仍限属主/admin（CanManage 不放开）")
+	}
+	if ok, _ := sessions.CanDrive(ctx, sess.SessionID, vCarol); ok {
+		t.Fatal("队外成员不可共驾")
+	}
+	if ok, _ := sessions.CanDrive(ctx, sess.SessionID, vAnon); ok {
+		t.Fatal("匿名不可共驾（分享/匿名仍只读）")
 	}
 	// 非 admin 挂不存在/非所属团队拒
 	if err := sessions.SetSessionTeam(ctx, sess.SessionID, "nope", vAlice); err == nil {

@@ -168,7 +168,7 @@ func (sessionsHandlers) InjectInput(ctx context.Context, c *app.RequestContext) 
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	if !manageGuard(ctx, c, req.SessionID) {
+	if !driveGuard(ctx, c, req.SessionID) {
 		return
 	}
 	sess, degraded, err := deps.Sessions.InjectInput(ctx, req.SessionID, req.Text, req.GetTakeover(), viewerOf(c), req.FileIds...)
@@ -184,7 +184,7 @@ func (sessionsHandlers) CancelSession(ctx context.Context, c *app.RequestContext
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	if !manageGuard(ctx, c, req.SessionID) {
+	if !driveGuard(ctx, c, req.SessionID) {
 		return
 	}
 
@@ -210,7 +210,7 @@ func (sessionsHandlers) PauseSession(ctx context.Context, c *app.RequestContext)
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	if !manageGuard(ctx, c, req.SessionID) {
+	if !driveGuard(ctx, c, req.SessionID) {
 		return
 	}
 	sess, err := deps.Sessions.Pause(ctx, req.SessionID)
@@ -226,7 +226,7 @@ func (sessionsHandlers) ResumeSession(ctx context.Context, c *app.RequestContext
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	if !manageGuard(ctx, c, req.SessionID) {
+	if !driveGuard(ctx, c, req.SessionID) {
 		return
 	}
 	sess, err := deps.Sessions.Resume(ctx, req.SessionID)
@@ -242,7 +242,7 @@ func (sessionsHandlers) DistillSession(ctx context.Context, c *app.RequestContex
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	if !manageGuard(ctx, c, req.SessionID) {
+	if !driveGuard(ctx, c, req.SessionID) {
 		return
 	}
 
@@ -293,7 +293,7 @@ func (sessionsHandlers) DeleteSessionQueueItem(ctx context.Context, c *app.Reque
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	if !manageGuard(ctx, c, req.SessionID) {
+	if !driveGuard(ctx, c, req.SessionID) {
 		return
 	}
 
@@ -314,7 +314,7 @@ func (sessionsHandlers) PromoteSessionQueueItem(ctx context.Context, c *app.Requ
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	if !manageGuard(ctx, c, req.SessionID) {
+	if !driveGuard(ctx, c, req.SessionID) {
 		return
 	}
 
@@ -331,7 +331,7 @@ func (sessionsHandlers) UpdateSessionQueueItem(ctx context.Context, c *app.Reque
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	if !manageGuard(ctx, c, req.SessionID) {
+	if !driveGuard(ctx, c, req.SessionID) {
 		return
 	}
 
@@ -464,7 +464,7 @@ func (sessionsHandlers) SetSessionGoal(ctx context.Context, c *app.RequestContex
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	if !manageGuard(ctx, c, req.SessionID) {
+	if !driveGuard(ctx, c, req.SessionID) {
 		return
 	}
 
@@ -481,7 +481,7 @@ func (sessionsHandlers) CancelSessionGoal(ctx context.Context, c *app.RequestCon
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	if !manageGuard(ctx, c, req.SessionID) {
+	if !driveGuard(ctx, c, req.SessionID) {
 		return
 	}
 
@@ -498,7 +498,7 @@ func (sessionsHandlers) SetSessionThinking(ctx context.Context, c *app.RequestCo
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	if !manageGuard(ctx, c, req.SessionID) {
+	if !driveGuard(ctx, c, req.SessionID) {
 		return
 	}
 
@@ -515,7 +515,7 @@ func (sessionsHandlers) RenameSession(ctx context.Context, c *app.RequestContext
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	if !manageGuard(ctx, c, req.SessionID) {
+	if !driveGuard(ctx, c, req.SessionID) {
 		return
 	}
 
@@ -583,7 +583,7 @@ func (sessionsHandlers) CompactSession(ctx context.Context, c *app.RequestContex
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	if !manageGuard(ctx, c, req.SessionID) {
+	if !driveGuard(ctx, c, req.SessionID) {
 		return
 	}
 
@@ -602,7 +602,7 @@ func (sessionsHandlers) SetSessionMode(ctx context.Context, c *app.RequestContex
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	if !manageGuard(ctx, c, req.SessionID) {
+	if !driveGuard(ctx, c, req.SessionID) {
 		return
 	}
 	sess, err := deps.Sessions.SetSessionMode(ctx, req.SessionID, req.Mode)
@@ -640,7 +640,7 @@ func (sessionsHandlers) RegisterSessionArtifact(ctx context.Context, c *app.Requ
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	if !manageGuard(ctx, c, req.SessionID) {
+	if !driveGuard(ctx, c, req.SessionID) {
 		return
 	}
 	artifactID, seq, err := deps.Artifacts.Register(ctx, service.RegisterInput{
@@ -725,7 +725,7 @@ func (sessionsHandlers) SetSessionInstruction(ctx context.Context, c *app.Reques
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	if !manageGuard(ctx, c, req.SessionID) {
+	if !driveGuard(ctx, c, req.SessionID) {
 		return
 	}
 	sess, err := deps.Sessions.SetSessionInstruction(ctx, req.SessionID, req.Instruction)
@@ -757,7 +757,7 @@ func (sessionsHandlers) SetSessionPolicyMode(ctx context.Context, c *app.Request
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	if !manageGuard(ctx, c, req.SessionID) {
+	if !driveGuard(ctx, c, req.SessionID) {
 		return
 	}
 
@@ -774,7 +774,7 @@ func (sessionsHandlers) SetSessionModel(ctx context.Context, c *app.RequestConte
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	if !manageGuard(ctx, c, req.SessionID) {
+	if !driveGuard(ctx, c, req.SessionID) {
 		return
 	}
 	viewer := viewerOf(c)
@@ -795,7 +795,7 @@ func (sessionsHandlers) SetSessionPinned(ctx context.Context, c *app.RequestCont
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	if !manageGuard(ctx, c, req.SessionID) {
+	if !driveGuard(ctx, c, req.SessionID) {
 		return
 	}
 	sess, err := deps.Sessions.SetSessionPinned(ctx, req.SessionID, req.Slug, viewerOf(c))
@@ -1023,7 +1023,7 @@ func (sessionsHandlers) RerunSessionNode(ctx context.Context, c *app.RequestCont
 	// 高影响变更（重开会话+同输入再跑+消耗一次配额）：与 Cancel/Delete/队列操作同一条
 	// manageGuard（属主或 admin；分享读者 403；不存在 404）。此前只有 requireLogin，
 	// 任意登录用户可凭 session_id 重跑他人会话。
-	if !manageGuard(ctx, c, req.SessionID) {
+	if !driveGuard(ctx, c, req.SessionID) {
 		return
 	}
 	plan, err := deps.Sessions.RerunNode(ctx, req.SessionID,
@@ -1055,7 +1055,7 @@ func (sessionsHandlers) ReplaySession(ctx context.Context, c *app.RequestContext
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	if !manageGuard(ctx, c, req.SessionID) {
+	if !driveGuard(ctx, c, req.SessionID) {
 		return
 	}
 	got, err := deps.Sessions.Replay(ctx, viewerOf(c), req.SessionID, optVal(req.Input))

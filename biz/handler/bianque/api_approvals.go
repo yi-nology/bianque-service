@@ -101,15 +101,16 @@ func (approvalsHandlers) Decide(ctx context.Context, c *app.RequestContext) {
 			ctx = tenant.WithoutScope(ctx) // 后续 svc.Decide 的条件更新同样受 creator 谓词罩，必须同口径逃生
 		}
 		// ask_user 提问卡（批次二百五十一）：提审人恒空（引擎自提，无「本人提审」面），
-		// 回答者是会话对象而非提审方——决策权=会话属主或 admin（manageGuard 同口径）。
+		// 回答者是会话对象而非提审方——决策权=会话属主、同队成员或 admin（driveGuard
+		// 同口径，团队共驾一期：队友可代答本会话提问）。
 		if a.RequestType == model.RequestTypeAskUser {
-			ok, gerr := deps.Sessions.CanManage(ctx, a.SessionID, viewer)
+			ok, gerr := deps.Sessions.CanDrive(ctx, a.SessionID, viewer)
 			if gerr != nil {
 				failCoded(ctx, c, gerr)
 				return
 			}
 			if !ok {
-				failCoded(ctx, c, errcode.New(errcode.ApprovalForbidden, consts.StatusForbidden, "仅会话属主或管理员可回答本会话提问"))
+				failCoded(ctx, c, errcode.New(errcode.ApprovalForbidden, consts.StatusForbidden, "仅会话属主、团队成员或管理员可回答本会话提问"))
 				return
 			}
 		} else if a.CreatedBy != viewer.Identity {

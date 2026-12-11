@@ -231,8 +231,9 @@ func sessGuard(ctx context.Context, c *app.RequestContext, sessionID string) boo
 	return true
 }
 
-// manageGuard 会话写操作守卫：属主或 admin；活跃分享只豁免读（分享可见≠可写）。
-// 用于注入/取消/删除/目标/分享管理等写端点，堵「知道 session_id 即可写」的旁路。
+// manageGuard 会话管理守卫（破坏面与归属面：删除/分享管理/挂摘团队）：属主或 admin；
+// 活跃分享只豁免读（分享可见≠可写）。驾驶面端点（注入/暂停/目标/审批回答等共驾操作）
+// 走 driveGuard——同队成员放开（团队共驾一期）。
 func manageGuard(ctx context.Context, c *app.RequestContext, sessionID string) bool {
 	ok, err := deps.Sessions.CanManage(ctx, sessionID, viewerOf(c))
 	if err != nil {
@@ -241,6 +242,21 @@ func manageGuard(ctx context.Context, c *app.RequestContext, sessionID string) b
 	}
 	if !ok {
 		failCoded(ctx, c, errcode.New(errcode.Forbidden, consts.StatusForbidden, "无权操作该会话（仅属主或管理员）"))
+		return false
+	}
+	return true
+}
+
+// driveGuard 会话驾驶守卫（共驾端点：注入/暂停/续跑/目标/队列/改名/审批回答等）：
+// 属主、admin 或同队成员（CanDrive）。破坏面仍走 manageGuard——共驾≠拆船。
+func driveGuard(ctx context.Context, c *app.RequestContext, sessionID string) bool {
+	ok, err := deps.Sessions.CanDrive(ctx, sessionID, viewerOf(c))
+	if err != nil {
+		failSessionCoded(ctx, c, err)
+		return false
+	}
+	if !ok {
+		failCoded(ctx, c, errcode.New(errcode.Forbidden, consts.StatusForbidden, "无权操作该会话（仅属主、团队成员或管理员）"))
 		return false
 	}
 	return true

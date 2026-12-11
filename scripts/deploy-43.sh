@@ -102,8 +102,15 @@ log "ctr 导入 + helm upgrade"
 # chart 单源 = 部署仓 helm/bianque（服务仓内 deploy/helm/bianque 是 0.1.0 桩）：
 # 节点上 /root/bq-chart 默认残留老 chart（0.2.3 时代）——helm 前强制同步，否则
 # 升级会把模板倒退回老 chart（rev88/90 实弹：readyz 永不过 ⇒ 超时回滚）。
-CHART_SRC="${BQ_DEPLOY_CHART_SRC:-${ROOT}/../bianque-deploy/helm/bianque}"
-[ -f "${CHART_SRC}/Chart.yaml" ] || die "部署仓 chart 不在 ${CHART_SRC}——先 clone/检出 yi-nology/bianque"
+# 布局两态探测：服务仓与部署仓同级（my_project/bianque-deploy）或嵌套
+# （my_project/bianque/bianque-deploy）——2026-12-11 实弹：默认路径少算一层 die 了。
+CHART_SRC="${BQ_DEPLOY_CHART_SRC:-}"
+if [ -z "${CHART_SRC}" ]; then
+  for cand in "${ROOT}/../bianque-deploy/helm/bianque" "${ROOT}/../../bianque-deploy/helm/bianque"; do
+    if [ -f "${cand}/Chart.yaml" ]; then CHART_SRC="${cand}"; break; fi
+  done
+fi
+[ -n "${CHART_SRC}" ] && [ -f "${CHART_SRC}/Chart.yaml" ] || die "部署仓 chart 不在 ../bianque-deploy 与 ../../bianque-deploy——用 BQ_DEPLOY_CHART_SRC 指定"
 REMOTE_CVER="$(ssh $SSH_OPTS "${REMOTE}" 'grep -E "^version:" /root/bq-chart/Chart.yaml 2>/dev/null | awk "{print \$2}"')"
 LOCAL_CVER="$(awk '/^version:/{print $2}' "${CHART_SRC}/Chart.yaml")"
 if [ "${REMOTE_CVER}" != "${LOCAL_CVER}" ]; then

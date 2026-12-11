@@ -90,14 +90,17 @@ func TestClaimDueEffectsLeaseAndCAS(t *testing.T) {
 	if err := EnqueueEffect(ctx, db, "push", "k1", "p"); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := ClaimDueEffects(ctx, db, "push", 10, 100*time.Millisecond)
+	// 租约 2s + 睡 2.1s（原 100ms/150ms）：满载多会话下两次认领调用的墙钟间隔
+	// 可超 100ms ⇒ 租约先于二次认领过期（2026-12-11 全量测试实弹：隔离 0.29s PASS、
+	// load-50 下 3.44s 红）。断言语义不变：期内 0 行、过期后可再认领。
+	rows, err := ClaimDueEffects(ctx, db, "push", 10, 2*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(rows) != 1 {
 		t.Fatalf("首次认领应为 1 条，实得 %d", len(rows))
 	}
-	if again, err := ClaimDueEffects(ctx, db, "push", 10, 100*time.Millisecond); err != nil {
+	if again, err := ClaimDueEffects(ctx, db, "push", 10, 2*time.Second); err != nil {
 		t.Fatal(err)
 	} else if len(again) != 0 {
 		t.Fatalf("租约期内不该被二次认领，实得 %d 条", len(again))
@@ -109,7 +112,7 @@ func TestClaimDueEffectsLeaseAndCAS(t *testing.T) {
 	if row.Attempts != 0 {
 		t.Fatalf("认领不得计失败（attempts 只计失败）: %d", row.Attempts)
 	}
-	time.Sleep(150 * time.Millisecond)
+	time.Sleep(2100 * time.Millisecond)
 	after, err := ClaimDueEffects(ctx, db, "push", 10, time.Minute)
 	if err != nil {
 		t.Fatal(err)

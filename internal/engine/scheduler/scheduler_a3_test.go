@@ -22,7 +22,10 @@ func planJSON(id string, step string) string {
 }
 
 func TestA3ReviseFlow(t *testing.T) {
-	f := newFixture(t, time.Minute)
+	// TTL 5min + 两阶段批准窗口 80s（800×100ms）：满载 -race 下链路到首个审批步
+	// 可达数十秒，原 60s TTL/6s 窗口会先于批准过期（2026-12-11 全量 race 门禁实弹：
+	// 隔离复跑 3s PASS、满载 92s 超时红——本测试验修订流程不验 TTL，TTL 语义归 A4）。
+	f := newFixture(t, 5*time.Minute)
 
 	// 动态 mock：自愈方案类调用按计数返回 V1/V2（不同步骤→不同 plan_hash）；其余返回只读报告。
 	mock := llm.NewMockChatModel()
@@ -44,7 +47,7 @@ func TestA3ReviseFlow(t *testing.T) {
 	// 两阶段审批者：第 1 个审批单驳回，第 2 个批准。
 	var rejected int32
 	go func() {
-		for i := 0; i < 200; i++ {
+		for i := 0; i < 800; i++ {
 			var as []model.Approval
 			f.db.Where("case_id = ? AND status = ?", sess.CaseID, "pending").Order("id").Find(&as)
 			for _, a := range as {
@@ -57,7 +60,7 @@ func TestA3ReviseFlow(t *testing.T) {
 					return
 				}
 			}
-			time.Sleep(30 * time.Millisecond)
+			time.Sleep(100 * time.Millisecond)
 		}
 	}()
 

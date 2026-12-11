@@ -184,19 +184,22 @@ func TestA2ApprovalFullChain(t *testing.T) {
 		`"confidence":"medium","summary":"重启方案待审批","decision":"pending_approval","scope":"in"}`)
 	defer llm.ResetMockReply()
 
-	f := newFixture(t, 30*time.Second)
+	// TTL 5min + 批准窗口 80s（800×100ms）：满载 -race 下链路到审批步可达数十秒，
+	// 原 30s TTL/3s 窗口会先于批准动作过期（2026-12-11 全量 race 门禁实弹：
+	// 隔离复跑 1.5s PASS、满载 35s 超时红——本测试验流程不验 TTL，TTL 语义归 A4）。
+	f := newFixture(t, 5*time.Minute)
 	sess := newSession(t, f, "需要 kill 占内存进程X，给修复方案")
 
 	// 后台等审批单出现即批准（模拟交互用户）。
 	go func() {
-		for i := 0; i < 100; i++ {
+		for i := 0; i < 800; i++ {
 			var a model.Approval
 			if err := f.db.Where("case_id = ? AND status = ?", sess.CaseID, "pending").First(&a).Error; err == nil {
 				if ok, _ := f.gate.Decide(context.Background(), a.ApprovalID, "approved", "tester", "同意", "", nil); ok {
 					return
 				}
 			}
-			time.Sleep(30 * time.Millisecond)
+			time.Sleep(100 * time.Millisecond)
 		}
 	}()
 

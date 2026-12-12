@@ -199,7 +199,9 @@ func startEvalServer(e evalEnv) (*exec.Cmd, error) {
 	if _, code := httpJSON(http.MethodGet, e.base+"/health", nil, ""); code == 200 {
 		fmt.Printf("⚠ %d 仍有存活实例（本轮跑在旧配置上）\n", e.port)
 	}
-	build := exec.Command("go", "build", "-o", e.bin, ".")
+	// 主二进制在 cmd/bianque（cmd 入口收拢后根目录无 .go）——`go build .` 会报
+	// "no Go files in <根>" 直接 exit1（金标准自批356 收拢后首次复跑即踩，2026-12-12）。
+	build := exec.Command("go", "build", "-o", e.bin, "./cmd/bianque")
 	build.Env = procx.ChildEnv([]string{"GOCACHE", "GOPATH", "GOMODCACHE", "GOFLAGS", "GOPROXY", "GOTOOLCHAIN", "GOWORK", "CGO_ENABLED", "GOOS", "GOARCH"})
 	build.Stdout, build.Stderr = os.Stdout, os.Stderr
 	if err := build.Run(); err != nil {

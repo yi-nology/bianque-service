@@ -126,11 +126,15 @@ experts:
 #   timeout: 10s             # 单次检索超时
 #   # docker 起实例：docker run -d -p 8888:8080 searxng/searxng
 llm:
-  base_url: https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1 # 阿里百炼 token plan（OpenAI 兼容；key 取自 lacus/.env 的 OPENAI_API_KEY）
-  api_key_env: OPENAI_API_KEY
-  call_concurrency: 3 # 二百二十九：真模型限流自护（阿里 token plan 突发 429 实证；0=不限）
-  model: deepseek-v4.1-flash # 缺省快链
-  strong_model: deepseek-v4.1-flash # 与缺省同名（分档时在此换 strong 档模型，如加 fast-qwen 切片档）
+  # 本地内网 Ollama（10.10.30.20:11434，qwen3.5:35b-a3b 思考型——请求不带 max_tokens
+  # ⇒ 服务端放开到满上下文，reasoning 不会截空 content；工具调用已实弹）。
+  # 换回百炼：base_url=https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
+  #          model/strong_model=deepseek-v4.1-flash，key 走 lacus/.env 的 OPENAI_API_KEY。
+  base_url: http://10.10.30.20:11434/v1 # Ollama OpenAI 兼容面
+  api_key_env: OPENAI_API_KEY # Ollama 不校验 key；⚠ 环境变量必须非空（空=key 走 mock 兜底）
+  call_concurrency: 2 # 本地 Ollama 单机排队（阿里 429 实证那档的 3 → 降 2 防队头阻塞）
+  model: qwen3.5:35b-a3b # 缺省快链（gemma4:31b/26b 加载即断连，不可用）
+  strong_model: qwen3.5:35b-a3b # 同名（思考型；judge 合议也走它）
   # breaker:                      # 主模型熔断（缺省开，仅在配了 fallback_model 时生效）：
   #   trip: 3                     #   连续失败 N 次开熔断，冷却期主模型秒败直接切备
   #   cooldown: 2m                #   冷却期满半开探测，成功闭合失败重开

@@ -171,7 +171,7 @@ func loadEvalEnv() (evalEnv, error) {
 	e := evalEnv{
 		port:      port,
 		base:      fmt.Sprintf("http://127.0.0.1:%d", port),
-		bin:       "bin/bianque-eval",
+		bin:       envOr("BQ_EVAL_BIN", "bin/bianque-eval"), // 可改名隔离：多实例并跑时同名 pkill 会互杀（2026-12-13 双会话实锤）
 		dataDir:   "data-eval",
 		outDir:    envOr("BQ_EVAL_OUT", fmt.Sprintf("scripts/eval-golden/out/%s", time.Now().Format("20060102-150405"))),
 		casesPath: "scripts/eval-golden/cases.tsv",

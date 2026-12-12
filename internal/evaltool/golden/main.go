@@ -174,7 +174,37 @@ func evalChildEnv(cfg string, extra ...string) []string {
 }
 
 // apiKeyEnvRe 匹配配置里的 api_key_env 变量名（值可能带引号）。
-var apiKeyEnvRe = regexp.MustCompile(`api_key_env:s*"?([A-Za-z_][A-Za-z0-9_]*)"?`)
+// ⚠ `\s*` 不是 `s*`（批502 引入时反斜杠被吞 ⇒ 匹配恒空 ⇒ key 从未透传 ⇒ 此后
+// 每轮金标准都静默回退 mock 假绿，直到批后复跑被 key401 挡住才没人发现；2026-12-12 实弹）。
+var apiKeyEnvRe = regexp.MustCompile(`api_key_env:\s*"?([A-Za-z_][A-Za-z0-9_]*)"?`)
+
+// llmKeyEnvName 只取 **llm 段**的 api_key_env（其余段如 embed 的占位 key 不设门槛）：
+// 自 "\nllm:" 切到下一个顶层段（行首 [a-z_]+:，嵌套键带缩进不会误切）。
+func llmKeyEnvName(cfg string) string {
+	i := strings.Index(cfg, "\nllm:")
+	if i < 0 {
+		return ""
+	}
+	seg := cfg[i+len("\nllm:"):]
+	if j := regexp.MustCompile(`\n[a-z_]+:`).FindStringIndex(seg); j != nil {
+		seg = seg[:j[0]]
+	}
+	if m := apiKeyEnvRe.FindStringSubmatch(seg); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// envHasNonEmpty 子进程环境里 name 存在且值非空（纯名透传只在父进程有值时才带过去）。
+func envHasNonEmpty(env []string, name string) bool {
+	prefix := name + "="
+	for _, kv := range env {
+		if strings.HasPrefix(kv, prefix) && len(kv) > len(prefix) {
+			return true
+		}
+	}
+	return false
+}
 
 // startEvalServer 生成 eval 配置 → 构建二进制 → 拉起隔离实例 → 等健康检查就绪。
 // 返回服务进程（调用方 defer/收尾 Kill）。
@@ -213,7 +243,17 @@ func startEvalServer(e evalEnv) (*exec.Cmd, error) {
 		return nil, &exitErr{code: 1}
 	}
 	srv := exec.Command("./"+e.bin, "-env", "eval") // 必带：否则二进制缺省读 config-local，anon_quota 注入形同虚设（实弹：第 6 例起全 429）
-	srv.Env = evalChildEnv(cfg, "BQ_SERVER_PORT="+strconv.Itoa(e.port), "BQ_SQLITE_PATH="+e.dataDir+"/bianque.db")
+	childEnv := evalChildEnv(cfg, "BQ_SERVER_PORT="+strconv.Itoa(e.port), "BQ_SQLITE_PATH="+e.dataDir+"/bianque.db", "BQ_TOOLS_BIN")
+	// key fail-fast（2026-12-12 实弹）：llm.api_key_env 点名的变量在子进程环境缺失
+	// ⇒ 服务静默回退 mock ⇒ 整轮「跑完」的评测全是占位报告（假绿）。宁可当场失败。
+	if name := llmKeyEnvName(cfg); name != "" && !envHasNonEmpty(childEnv, name) {
+		fmt.Printf("✗ llm.api_key_env=%s 在子进程环境为空——子进程会静默回退 mock（评测无效）。先 export %s=<key> 再跑。\n", name, name)
+		return nil, &exitErr{code: 1}
+	}
+	if !envHasNonEmpty(childEnv, "BQ_TOOLS_BIN") {
+		fmt.Println("⚠ 未透传 BQ_TOOLS_BIN：工具面将降级（7 个 MCP server 被剔），报告证据面残缺")
+	}
+	srv.Env = childEnv
 	srv.Stdout, srv.Stderr = serverLog, serverLog
 	if err := srv.Start(); err != nil {
 		fmt.Println("起服务:", err)

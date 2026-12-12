@@ -84,6 +84,15 @@ func str(m any, path ...string) string {
 	return s
 }
 
+// pendingField 挂起字段双路径读（与 status 的 data.session./data. 双形对齐）：
+// 嵌套 session 形与扁平形都吃，缺字段返回 ""（应答块自然不触发＝旧行为兜底）。
+func pendingField(sr any, key string) string {
+	if v := str(sr, "data", "session", key); v != "" {
+		return v
+	}
+	return str(sr, "data", key)
+}
+
 // genEvalConfig 由 config-local.yaml 生成 config-eval.yaml：auth 段前插入放大
 // 的匿名配额（auth.enabled=false 的实例仍受匿名提问配额（5 问/天）约束，第 6 条
 // 起全部 create-failed；配额覆盖走独立文件——-mint admin token 不可行，auth
@@ -336,6 +345,7 @@ func runCase(e evalEnv, summary *os.File, c caseRow) {
 	}
 	status := ""
 	approved := 0
+	answered := 0 // 澄清自动应答次数（上限 2，防拉锯）
 	for i := 0; i < e.perCase; i++ {
 		sr, _ := httpJSON(http.MethodGet, e.base+"/api/v1/sessions/"+sid, nil, e.evalTok)
 		st := str(sr, "data", "session", "status")
@@ -350,6 +360,22 @@ func runCase(e evalEnv, summary *os.File, c caseRow) {
 				approved++
 				fmt.Printf("  · %s 审批单 %s 已自动批准\n", c.id, aid)
 			}
+		}
+		// 澄清自动应答（2026-12-12，r3 cpu-load 实锤）：关键词消歧/target 反问在 eval
+		// 无人应答 ⇒ 会话带「待确认」报告收口（假终报，评分面拿不到诊断）。对齐审批
+		// 自动批的思路：检测 pending_question → 应答 → 继续轮询。term 挂起重发 case
+		// input（不匹配选项走「换话题」分支＝原诉求重新分类进真实诊断）；target 挂起
+		// 答用例 host。上限 2 次：答完仍挂起=接受终态（不再拉锯）。
+		if q := pendingField(sr, "pending_question"); q != "" && answered < 2 {
+			ans := c.input
+			if pc := pendingField(sr, "pending_clarify"); strings.Contains(pc, `"k":"target"`) {
+				ans = c.host
+			}
+			body, _ := json.Marshal(map[string]string{"text": ans})
+			_, _ = httpJSON(http.MethodPost, e.base+"/api/v1/sessions/"+sid+"/input", body, e.evalTok)
+			answered++
+			fmt.Printf("  · %s 澄清自动应答（%s）\n", c.id, ans)
+			continue
 		}
 		switch st {
 		case "succeeded", "failed", "timed_out", "cancelled", "needs_review":

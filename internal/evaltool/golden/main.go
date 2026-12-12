@@ -267,11 +267,21 @@ func startEvalServer(e evalEnv) (*exec.Cmd, error) {
 	}
 	// 主二进制在 cmd/bianque（cmd 入口收拢后根目录无 .go）——`go build .` 会报
 	// "no Go files in <根>" 直接 exit1（金标准自批356 收拢后首次复跑即踩，2026-12-12）。
-	build := exec.Command("go", "build", "-o", e.bin, "./cmd/bianque")
-	build.Env = procx.ChildEnv([]string{"GOCACHE", "GOPATH", "GOMODCACHE", "GOFLAGS", "GOPROXY", "GOTOOLCHAIN", "GOWORK", "CGO_ENABLED", "GOOS", "GOARCH"})
-	build.Stdout, build.Stderr = os.Stdout, os.Stderr
-	if err := build.Run(); err != nil {
-		return nil, &exitErr{code: 1}
+	// BQ_EVAL_SKIP_BUILD=1 跳过构建直用既有 e.bin（无 Go 工具链的远端机跑法：
+	// 本机交叉编译 linux/arm64 后整包 scp，2026-12-12 43 直连网关跑法）。
+	if os.Getenv("BQ_EVAL_SKIP_BUILD") == "1" {
+		if _, err := os.Stat(e.bin); err != nil {
+			fmt.Println("✗ BQ_EVAL_SKIP_BUILD=1 但", e.bin, "不存在——先交叉编译放到位")
+			return nil, &exitErr{code: 1}
+		}
+		fmt.Println("跳过构建（BQ_EVAL_SKIP_BUILD），直用", e.bin)
+	} else {
+		build := exec.Command("go", "build", "-o", e.bin, "./cmd/bianque")
+		build.Env = procx.ChildEnv([]string{"GOCACHE", "GOPATH", "GOMODCACHE", "GOFLAGS", "GOPROXY", "GOTOOLCHAIN", "GOWORK", "CGO_ENABLED", "GOOS", "GOARCH"})
+		build.Stdout, build.Stderr = os.Stdout, os.Stderr
+		if err := build.Run(); err != nil {
+			return nil, &exitErr{code: 1}
+		}
 	}
 	serverLog, err := os.Create(filepath.Join(e.outDir, "server.log"))
 	if err != nil {

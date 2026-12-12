@@ -134,7 +134,9 @@ llm:
   #   （⚠ 2026-12-12 模型注册表被清空过，用前先 api/tags 验活）。
   # 换回百炼：base_url=https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
   #          model/strong_model=deepseek-v4.1-flash，key 走 lacus/.env 的 OPENAI_API_KEY。
-  base_url: http://127.0.0.1:9080/v1 # 本地隧道口（网关 OpenAI 兼容面）
+  base_url: http://127.0.0.1:9081/v1 # 本地排队代理口（bq-llm-proxy → 9080 隧道）——
+  # 隧道掉线窗口 hold 请求≤150s（bridge-work 掉线波 60-100s/次实锤；直连 9080 则窗口内
+  # 全 connection refused 污染工单）。代理死时回指 9080 即回直连。
   api_key_env: OPENAI_API_KEY # ⚠ 环境变量必须非空（空=key 走 mock 兜底；网关 401 拒空/错 key）
   timeout: 5m # 单次尝试超时（oagentkit 缺省 60s 太狠）——reasoning 长生成+隧道抖动下
   # 60s 必掐（金标准实锤：终报流式 60s 死 ×4 重试全同死法、等头 60s 超时族）；5m 兜底

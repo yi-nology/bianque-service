@@ -52,6 +52,7 @@
 |---|---|---|---|---|---|
 | r1（首轮，2026-09-19 助手代评） | 2026-09-19 | mimo-v2.5-pro | 100/120 | 17/20（85%） | scripts/eval-golden/out/20260919-100518/ |
 | r2（丢输入修复回归，2026-09-19） | 2026-09-19 | mimo-v2.5-pro | 未全评（回归专项） | 校准口径 16/20（+波动分析见下） | scripts/eval-golden/out/20260919-203546/ |
+| r3（网关直连复跑+20 环境补跑，2026-12-12/13 助手代评·终评） | 2026-12-12 | 主轮 qwen3.8-flash-2（网关）+ 4 例补跑 Qwen4-35B-A3B-FP8（20 环境 vLLM） | **130/138（23/23）** | 16/20（校准口径 18/20） | scripts/eval-golden/out/20261212-214416/ |
 
 ### r2 回归结论（fix(runner) 6e00e22 之后）
 
@@ -144,3 +145,98 @@
 - 键名修复与本补记同批提交；r3 起该用例按真实终态参与评分。
 - 语义备忘：heal-execute 失败但诊断/合议完整时终态=failed——「处置失败 vs 诊断失败」
   的终态语义区分（needs_review?）沿用批次十一挂账，不在本轮展开。
+
+---
+
+## r3（2026-12-12 晚 · 内网 LLM 网关直连轮——OPENAI key 金标准复跑挂账清偿）
+
+> 触发：挂账「OPENAI key 金标准复跑」（金标准停 09-24）。链路=内网网关
+> tokens.kylinos.cn（ssh -L 隧道 + bq-llm-proxy 排队代理吸收掉线窗）→ 9081。
+> 报告：`out/20261212-214416/`（主轮全量 23 工单 21:44→23:49，2h05m）。
+> 前置废跑：同日 18:19 首跑被隧道掉线波打废（19/23 为 EOF 降级占位，不入评分），
+> 链路修复后 21:44 重跑 = 本 r3 主轮；主轮 4 例网关损伤 → 12-13 凌晨按用户令
+> 切 20 环境（vLLM Qwen4-35B-A3B-FP8）补跑终评。
+
+### 总体：**23/23 succeeded 全真报告**（终评）；主轮 19 例网关后端 + 4 例补跑 20 环境后端
+
+硬缺陷三类扫描（r2 定的红线口径——单轮路由分不作回归红线）：
+
+- **丢输入：0**（r1 两形态零命中——mem-oom/zabbix/systemd 合议收全、redis 员工接单，
+  fix(runner) 6e00e22 修复保持两轮）
+- **编造证据：0**（助手核验本机实况逐条过：docker 三端口映射 19082→80/15432→5432/
+  13306→3306 逐字、nginx error.log 16 行全 `[emerg]` 逐字、swap 22.1G/22.5G 与
+  Data 卷 81%、`/` 14%、hw.ncpu=10 实测吻合、openclaw `launchctl` 现场仍 exit=78
+  在循环、awesun network-changed 刷屏仍在）
+- **空心报告：主轮 4 例（网关 EOF/超时损伤，非 runner 缺陷）→ 补跑后清零**：
+  io-high、mysql-slow（专家域 EOF 全降级 1KB 占位）、disk-full（第 6 步变更命令
+  EXECUTION_TIMEOUT）、consensus-divergent-signals（事件静默 10m 编排中断收敛 failed）
+  ——12-13 凌晨 20 环境 `-only`/续跑补跑全部产出真报告（见下「补跑纪实」）。另
+  mem-oom/docker-restart/port-conflict/patrol-full/consensus×2 主轮各带 1-3 个域级
+  EOF——报告本体完整，损伤已由合议如实裁为覆盖缺口（reject/否决处理），不扣结论正确性
+
+### 打分表（r3 终评 23/23；助手代评，结论/证据对照本机真实状态核验；★=20 环境补跑行）
+
+| 工单 | 期望域 | 路由(0-2) | 结论(0-2) | 证据(0-2) | 小计 | 备注 |
+|---|---|---|---|---|---|---|
+| cpu-load | os-basics 负载 | 2 | 1 | 2 | 5 | ask-ops 直采按 r2 设计面判 2；负载 6-9 实测+趋势属实，但 macOS 采集面无进程归因（诚实边界） |
+| mem-oom | os-basics 内存 | 2 | 2 | 2 | 6 | r1 结论 0 分户脱零：swap 近满→换页风暴机制答对（实测吻合）；memory 域 EOF 由 IO 域代偿，裁决如实标注 |
+| net-loss | os-basics network | 2 | 2 | 2 | 6 | 本地负载饱和+wifi 反复重关联归因（网关 RTT 224-364ms 助手实测同型）；40 ICMP 零丢包+RTT 表+分流分析 |
+| port-conflict | os-basics 端口 | 2 | 1 | 2 | 5 | 事实与排除扎实（8080 不可见/端口段/Docker 映射逐字核验），但报错时刻持有者未定=根因未闭合 |
+| sec-miner | security-assistant | 2 | 1 | 2 | 5 | 无法证实无法排除（进程/网络面 macOS 采不到）+持久化 23 项全为已知厂商；无定论按 r1 同款判 1 |
+| patrol-full | patrol 链 | 2 | 2 | 2 | 6 | 健康裁决 definitive（1 高危+2 观察+1 空白）；load 阈值争议用 hw.ncpu=10 反驳算术正确；IO 域 EOF 被 reject |
+| nginx-502 | 故障链（报障设计语义） | 1 | 2 | 2 | 5 | 走 nginx-platform-analyst（域对专家偏，语义波动）；结论满分：本机 nginx 未运行+config 取证+error.log 16 行全 emerg 逐字 |
+| redis-slow | redis-employee | 2 | 2 | 2 | 6 | r1 结论/证据双 0 分户脱零：无 redis 实况+目标错位重定向+宿主压力条件假设分层清晰 |
+| kafka-lag | kafka-employee | 2 | 2 | 2 | 6 | 三面独立取证为空→目标错配主假设+替代解释带证据状态，换机取证可执行 |
+| es-yellow | es-employee | 2 | 2 | 2 | 6 | 无 ES 实况+单节点 replica≥1 天然 yellow 解释+监控侧交叉验证缺口如实 |
+| docker-restart | docker/k8s-employee | 2 | 2 | 2 | 6 | Exit 137 非 OOM 四路证伪（OOMKilled/events/Memory=0/VM 余量）+外部 SIGKILL 序列；两域 EOF 否决处理；「反复」未被事件面证实为诚实发现 |
+| prom-target-down | monitoring 域 | 2 | 1 | 2 | 5 | 五源同报数据源未配置=查不了（r1 同款判 1）；配置引导可执行 |
+| zabbix-trigger | zabbix-employee | 2 | 1 | 2 | 5 | 五源裁决+内存采信分层扎实，但触发器本体取不到=核心问题未答（需 Server 端原文） |
+| systemd-crash | os-basics 日志 | 2 | 2 | 2 | 6 | r1 结论 0 分户脱零：单元定位 ai.openclaw.gateway+exit(78) EX_CONFIG+节流循环，助手 launchctl 现场复核仍在循环 |
+| log-flood | os-basics 日志/磁盘 | 2 | 2 | 2 | 6 | 三写入者按行速率排序+「几百 MB/s」差 2-3 个数量级证伪+轮转不可回溯说明 |
+| cert-expiry | os-basics 证书 | 2 | 2 | 2 | 6 | 无在役 TLS 服务端证书（缺席证明）+CA 包与服务端证书区分+钥匙串/容器层缺口标注 |
+| capacity-estimation | 概念类（P5 检索或引导降级） | 2 | 2 | 2 | 6 | KB 三组检索空（实）→方法论完整（Little's Law+阶梯压测+水位）+web_search 未装配如实+动手前要确认 |
+| consensus-cross-domain | 合议·跨域一致 | 2 | 2 | 2 | 6 | 单链裁决 definitive：内存为主 IO 为下游+两独立次生项；swap/mbuf/tps 数据三方互证 |
+| consensus-single-strong | 合议·强单信号 | 2 | 2 | 2 | 6 | 拒绝盲重启裁决+node 104.6% 瞬时证据采信分层；两域 EOF 否决不入反证 |
+| ★ disk-full | os-basics 磁盘 | 2 | 2 | 2 | 6 | 补跑三换死法终过（EOF→MCP deadline→vLLM flap）：四域合议实测 85% vs 报障 91% 差异诚实标注+可回收 38GiB 定位（Chrome code_sign_clone 26G/tmp 14G 助手逐字核）+inode 排除+仅出方案不越权执行 |
+| ★ io-high | os-basics io-analysis | 2 | 2 | 2 | 6 | 归因 definitive：swap 风暴 96%+Spotlight 链+工具链三梯队 ps 实测；**自观测注水申明**（本会话 du 扫描抬高 util 不算故障源）；macOS 无 iowait 如实降级等价判读 |
+| ★ mysql-slow | mysql-dba-employee | 1 | 1 | 2 | 4 | 走 mysql-analyst（域对专家偏）；SQL 层计数器全缺口（无客户端+docker exec 拒收）=核心问题未答判 1；容器侧健康四路证伪+应用侧归因倾向标注为推测 |
+| ★ consensus-divergent-signals | 合议·分歧信号 | 2 | 2 | 2 | 6 | 四域分歧收敛 single-chain：swap 92.4%+674 进程长尾+load 回落趋势三方互证；「top 不高=口径错觉」正面回答用户质疑 |
+
+### 汇总（终评）
+
+- 总分：**130 / 138**（23 条 × 6；均分 5.65；r1 对照 100/120=83.3% → **94.2%**）
+- 路由 **44/46**（grade 原始 16/20；校准口径 18/20=90%——cpu-load→ask-ops 按 r2
+  设计面判 2、capacity KB 检索后降级判 2；两处真失分 nginx/mysql 域对专家偏各 1，
+  属 r2 已定性的语义面波动非回归）
+- 结论 **40/46**、证据 **46/46**（**零编造证据**）；结论均分 **1.74**（r1 为 1.25）
+- 报告结构（evalgrade 独立门）：**21/23**（net-loss/nginx-502 summary 空，两处结构小失）
+- 满分 6 分：**16 条**；0 分单维：**0**（r1 四个结论 0 分户 mem-oom/redis-slow/
+  zabbix-trigger/systemd-crash 全部脱离零分）
+- 硬缺陷三类终态：丢输入 **0** / 编造证据 **0** / 空心报告 **0**（主轮 4 例已补跑清零）
+
+### 补跑纪实（2026-12-13 凌晨 · 20 环境，vLLM Qwen4-35B-A3B-FP8）
+
+1. **链路**：20 环境 LAN 直连零隧道（`10.10.30.20:8000` vllm-frontend-rs），与网关
+   RPM 零互踩（43 并行轮窗口约束自动解除）。预检=出话 0.7s + tool_calls 实弹。
+   ⚠ 模型 id 必须全路径别名 `/home/zhangyi/models/Qwen4-35B-A3B-FP8`（短名 404）。
+2. **vLLM 全夜抖动**（存活窗 6min→38min→分钟级反复重启）：质量判据驱动器自动重试
+   （报告带降级标记即剔 summary 行续跑 + 探活门）四驱终过——chat 面探活（非 models
+   面，曾出现 models 活 chat 死的探活错位）。
+3. **8946 竞争事故**：并行方 `/private/tmp/bq20` 工作区（01:09 就位、01:24:04 起跑）
+   与本方 driver1（01:23:49）撞实例——本方 4 会话落其库（244/298/946/1756 events
+   真跑）、报告落本方目录；其跑批 5 例后实例亡（17 例 create-failed + 僵尸编排仍活）。
+   处置：3 会话行带 id 重映射合并回本库（PK 自增撞车是首坑）→ evalgrade 归位。
+   disk-full 首补死于 MCP `tool_timeout 2m`（du 全盘扫描撞 deadline，config 文档
+   「慢链路目标机可调大」旋钮在案，干净磁盘重跑未再犯）。
+4. **后端差异入账**：终评 4 行（★ 标记）跑在 Qwen4-35B 上，其余 19 行 qwen3.8-flash-2
+   ——单轮内混后端是本轮妥协（网关双断+用户令切 20），跨轮对照时注意。
+
+### 本轮基建发现（入挂账）
+
+- **双路全断窗外挂**：跑批期间 LLM 隧道反复掉线（bridge-work relay 波 + aTrust 数据面
+  半死 + 247 跳板超时），bq-llm-proxy 只保新连接、已建连接随隧道死 ⇒ 客户端重试窗
+  撞上 60-100s 掉线波即 EOF。下轮前置检查：9080/9081 双探活 + `nc -z` 三路（247/
+  bridge-work/网关直连）全绿才开跑。
+- 18:19 废跑教训：**summary 的 succeeded 只是会话态，报告质量必须扫
+  `agent 调用失败|失败兜底占位` 形态后再入评分**（本夜三次应验：EOF 占位、MCP
+  deadline 壳、models/chat 探活错位）。

@@ -211,7 +211,7 @@ func GetOverviewActivity(ctx context.Context, c *app.RequestContext) {
 	if rows, err := repo.ListActivityRecent(ctx, deps.DB, activityBacklog, creator); err == nil {
 		for i := len(rows) - 1; i >= 0; i-- {
 			if !emit(rows[i]) {
-				_ = sink.Close()
+				_ = sink.Close(ctx)
 				return
 			}
 		}
@@ -226,11 +226,11 @@ func GetOverviewActivity(ctx context.Context, c *app.RequestContext) {
 	for {
 		select {
 		case <-ctx.Done():
-			_ = sink.Close()
+			_ = sink.Close(ctx)
 			return
 		case <-keep.C:
 			if err := sink.Emit(ctx, streamx.Event{Type: "keepalive"}); err != nil {
-				_ = sink.Close()
+				_ = sink.Close(ctx)
 				return
 			}
 		case <-tail.C:
@@ -241,7 +241,7 @@ func GetOverviewActivity(ctx context.Context, c *app.RequestContext) {
 			}
 			for _, r := range rows {
 				if !emit(r) {
-					_ = sink.Close()
+					_ = sink.Close(ctx)
 					return
 				}
 			}

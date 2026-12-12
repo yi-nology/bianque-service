@@ -303,9 +303,9 @@ func normalizeURL(raw string) (string, error) {
 // truncateStr rune 截断 + 省略号（口径单源 = textutil.TruncEllipsis，批次四百七十九收编）。
 func truncateStr(s string, n int) string { return textutil.TruncEllipsis(s, n) }
 
-// truncateRunes rune 截断 + 「…（截断）」尾注（口径单源 = textutil.TruncNote，
-// 批次四百七十九收编；handlers.go 消费）。
-func truncateRunes(s string, n int) string { return textutil.TruncNote(s, n, "截断") }
+// truncateRunes rune 截断 + 「…（截断）」尾注（口径单源 = textutil.TruncWithNote，
+// 批次四百七十九收编；handlers.go 消费。textx v0.15 TruncNote→TruncWithNote 更名跟进）。
+func truncateRunes(s string, n int) string { return textutil.TruncWithNote(s, n, "截断") }
 
 // clampTimeout 秒数入参 → 有界时长（默认档/上限档统一收口）。
 func clampTimeout(raw string, def, cap time.Duration) (time.Duration, error) {

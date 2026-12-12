@@ -207,7 +207,7 @@ func (sharedHandlers) GetSessionEvents(ctx context.Context, c *app.RequestContex
 	drained := false
 	for page := 0; page < 200 && !drained; page++ {
 		if !replay(&drained) {
-			_ = sink.Close()
+			_ = sink.Close(ctx)
 			return
 		}
 	}
@@ -217,12 +217,12 @@ func (sharedHandlers) GetSessionEvents(ctx context.Context, c *app.RequestContex
 	for {
 		select {
 		case <-ctx.Done():
-			_ = sink.Close()
+			_ = sink.Close(ctx)
 			return
 		case <-keep.C:
 			if err := sink.Emit(ctx, streamx.Event{Type: "keepalive"}); err != nil {
 				deps.warnf("SSE 心跳失败，断开: session=%s err=%v", sessionID, err)
-				_ = sink.Close()
+				_ = sink.Close(ctx)
 				return
 			}
 		case ev := <-hch:
@@ -230,7 +230,7 @@ func (sharedHandlers) GetSessionEvents(ctx context.Context, c *app.RequestContex
 				continue // 游标去重：pub 直投 + tail 补灌双路重叠帧
 			}
 			if !emit(ev) {
-				_ = sink.Close()
+				_ = sink.Close(ctx)
 				return
 			}
 		}

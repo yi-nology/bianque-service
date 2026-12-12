@@ -93,6 +93,33 @@ func pendingField(sr any, key string) string {
 	return str(sr, "data", key)
 }
 
+// clarifyAnswer 澄清应答选择（2026-12-12 二轮）：cpu-load 实锤——带选项的
+// pending_question（CPU/内存/磁盘 IO/…）复读 case input 不被采纳，模型再问、
+// cap 烧完带「待确认」假终报。选择序：target 挂起答 host；带选项时选项标签在
+// 用例文本（input+entry+id 小写）里首个命中、未命中取首项（具体选项优于复读）；
+// 否则重发 case input（term 消歧走「换话题」分支＝原诉求重新分类进真实诊断）。
+func clarifyAnswer(sr any, c caseRow) string {
+	if pc := pendingField(sr, "pending_clarify"); strings.Contains(pc, `"k":"target"`) {
+		return c.host
+	}
+	if raw := pendingField(sr, "pending_options"); raw != "" {
+		var opts []struct {
+			Label string `json:"label"`
+		}
+		if err := json.Unmarshal([]byte(raw), &opts); err == nil && len(opts) > 0 {
+			hay := strings.ToLower(c.input + " " + c.entry + " " + c.id)
+			for _, o := range opts {
+				lb := strings.ToLower(strings.TrimSpace(o.Label))
+				if lb != "" && strings.Contains(hay, lb) {
+					return o.Label
+				}
+			}
+			return opts[0].Label
+		}
+	}
+	return c.input
+}
+
 // genEvalConfig 由 config-local.yaml 生成 config-eval.yaml：auth 段前插入放大
 // 的匿名配额（auth.enabled=false 的实例仍受匿名提问配额（5 问/天）约束，第 6 条
 // 起全部 create-failed；配额覆盖走独立文件——-mint admin token 不可行，auth
@@ -361,20 +388,20 @@ func runCase(e evalEnv, summary *os.File, c caseRow) {
 				fmt.Printf("  · %s 审批单 %s 已自动批准\n", c.id, aid)
 			}
 		}
-		// 澄清自动应答（2026-12-12，r3 cpu-load 实锤）：关键词消歧/target 反问在 eval
-		// 无人应答 ⇒ 会话带「待确认」报告收口（假终报，评分面拿不到诊断）。对齐审批
-		// 自动批的思路：检测 pending_question → 应答 → 继续轮询。term 挂起重发 case
-		// input（不匹配选项走「换话题」分支＝原诉求重新分类进真实诊断）；target 挂起
-		// 答用例 host。上限 2 次：答完仍挂起=接受终态（不再拉锯）。
-		if q := pendingField(sr, "pending_question"); q != "" && answered < 2 {
-			ans := c.input
-			if pc := pendingField(sr, "pending_clarify"); strings.Contains(pc, `"k":"target"`) {
-				ans = c.host
-			}
+		// 澄清自动应答（2026-12-12，r3 cpu-load 实锤；同日二轮修）：关键词消歧/target
+		// 反问在 eval 无人应答 ⇒ 会话带「待确认」报告收口（假终报，评分面拿不到诊断）。
+		// 对齐审批自动批的思路：检测 pending_question → 应答 → 继续轮询。应答选择见
+		// clarifyAnswer（带选项按用例文本匹配标签，复读 input 不被采纳=二轮实锤）。
+		// 上限 3 次：答完仍挂起=接受终态（不再拉锯）。
+		if q := pendingField(sr, "pending_question"); q != "" && answered < 3 {
+			ans := clarifyAnswer(sr, c)
 			body, _ := json.Marshal(map[string]string{"text": ans})
 			_, _ = httpJSON(http.MethodPost, e.base+"/api/v1/sessions/"+sid+"/input", body, e.evalTok)
 			answered++
 			fmt.Printf("  · %s 澄清自动应答（%s）\n", c.id, ans)
+			// 等状态机消费应答（pending 异步清除）——立即重询读到 stale pending 会
+			// 双答同问烧光 cap（二轮实锤：两次同文应答秒回，再问无人接=假终报）。
+			time.Sleep(6 * time.Second)
 			continue
 		}
 		switch st {

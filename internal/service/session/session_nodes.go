@@ -15,6 +15,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/oekit/gormx/tenant"
 	ekiterrors "github.com/oekit/pkg/errors"
 	"github.com/oekit/pkg/pagination"
 
@@ -24,6 +25,7 @@ import (
 // SessionNodes 会话节点产物清单（node_id 升序）。report 全文不随列表下发——
 // 链长时报告总量可观，列表只出元数据，详情端点按需取。
 func (s *SessionSvc) SessionNodes(ctx context.Context, sessionID string) ([]model.ChainNodeResult, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	if _, err := s.repos().Sessions.Get(ctx, sessionID); err != nil {
 		return nil, err
 	}
@@ -33,6 +35,7 @@ func (s *SessionSvc) SessionNodes(ctx context.Context, sessionID string) ([]mode
 // SessionNode 单节点产物全文。无产物 ⇒ 404（未执行/非产出节点/运行未收尾），
 // 不返回空壳 200——前端据此区分「该节点没有报告」与「接口坏了」。
 func (s *SessionSvc) SessionNode(ctx context.Context, sessionID, nodeID string) (*model.ChainNodeResult, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	nodeID = strings.TrimSpace(nodeID)
 	if nodeID == "" {
 		return nil, ekiterrors.NewBadRequestError("node_id 必填")
@@ -54,6 +57,7 @@ func (s *SessionSvc) SessionNode(ctx context.Context, sessionID, nodeID string) 
 // 的执行前后 MAX(id) 快照；历史产物无区间 ⇒ 404（前端回落近似窗口，不伪造精确）。
 // after 为区间内前向分页游标；limit 越界由 handler 钳制。
 func (s *SessionSvc) SessionNodeEvents(ctx context.Context, sessionID, nodeID string, after uint64, limit int) ([]model.Event, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	row, err := s.SessionNode(ctx, sessionID, nodeID)
 	if err != nil {
 		return nil, err

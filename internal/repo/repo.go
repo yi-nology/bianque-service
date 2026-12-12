@@ -28,6 +28,11 @@ func notFoundf(format string, args ...any) error {
 	return ekiterrors.NewNotFoundError("repo: " + fmt.Sprintf(format, args...))
 }
 
+// NotFoundf notFoundf 的导出面：守卫族在「可见性判定=不可见」时需要与 getOr404
+// 同形的防枚举 404（会话域入口 WithoutScope 逃生后，判定层从「谓词拦」上移到
+// 「守卫判」——合成 notfound 必须与库内同文案同 BizCode，否则前端/契约钉漂移）。
+func NotFoundf(format string, args ...any) error { return notFoundf(format, args...) }
+
 // IsNotFound 判断错误是否为「资源不存在」（getOr404 系的 404 业务错误）。
 //
 // 为什么需要这个谓词（批次五百三十九）：扫描兜底类调用方读一行有两种失败，代价完全相反——

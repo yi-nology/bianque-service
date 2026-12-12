@@ -13,6 +13,7 @@ package session
 import (
 	"context"
 
+	"github.com/oekit/gormx/tenant"
 	ekiterrors "github.com/oekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -23,6 +24,7 @@ import (
 // Pause 暂停工作流运行（幂等：已暂停直接返回）。条件迁移 running→paused，零行按
 // 事实重读分类（已被他路收敛 → stale；恰好已 paused → 幂等成功）。
 func (s *SessionSvc) Pause(ctx context.Context, sessionID string) (*model.Session, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	sess, err := repo.GetSession(ctx, s.db, sessionID)
 	if err != nil {
 		return nil, err
@@ -59,6 +61,7 @@ func (s *SessionSvc) Pause(ctx context.Context, sessionID string) (*model.Sessio
 // Resume 继续已暂停的工作流（幂等：running 直接返回——暂停尚未在波次边界生效时
 // 用户又点了继续）。条件迁移 paused→running，零行按事实重读分类。
 func (s *SessionSvc) Resume(ctx context.Context, sessionID string) (*model.Session, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	sess, err := repo.GetSession(ctx, s.db, sessionID)
 	if err != nil {
 		return nil, err

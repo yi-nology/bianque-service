@@ -5,9 +5,10 @@ package session
 
 import (
 	"context"
-	identity "git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"strings"
 	"testing"
+
+	identity "git.enjoye.top/enjoydream/bianque/internal/service/identity"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"

@@ -6,16 +6,18 @@ package service
 
 import (
 	"context"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
 	"git.enjoye.top/enjoydream/bianque/internal/service/credential"
 	identity "git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	session "git.enjoye.top/enjoydream/bianque/internal/service/session"
 	"github.com/glebarez/sqlite"
+	"github.com/oekit/gormx/tenant"
 	"gorm.io/gorm"
-	"path/filepath"
-	"strings"
-	"testing"
-	"time"
 
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
@@ -832,4 +834,64 @@ func newCredSvc(t *testing.T) (*credential.CredentialSvc, *gorm.DB, *eventbus.Bu
 	bus := eventbus.New()
 	store := credentials.NewStore(db, key, reg)
 	return credential.NewCredentialSvc(db, bus, reg, store, key, nil), db, bus
+}
+
+// TestTeamShareByIDUnderCreatorScope（2026-12-12 43 实弹回归钉）：挂真实 creator
+// 谓词（EnableCreatorScope=run.go 服务装配面同款）+ 按身份 scoped ctx——同队成员的
+// by-ID 读写不得被谓词拦成 404 / 静默 0 行。此前本文件夹具不挂谓词 ⇒ 假绿：43 实弹
+// 列表（ListSummaries 豁免）可见、详情却 404「不存在」，共驾形同虚设。
+// 会话域入口统一 WithoutScope 逃生（internal/service/session 包注）由本测试钉住；
+// 队外 404 由守卫判定承担（MarkRead 断言防枚举口径，批735）。
+func TestTeamShareByIDUnderCreatorScope(t *testing.T) {
+	db := servicetest.OpenIsoDB(t)
+	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	repo.EnableCreatorScope(db)
+	teams := NewTeamSvc(db)
+	sessions := newIsoSvcOn(t, db, true, nil)
+	sessions.SetTeams(teams)
+	base := context.Background()
+	for _, u := range []string{"alice", "bob", "carol"} {
+		if err := servicetest.CreateLocalUser(base, db, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := teams.Create(base, "team-t", "平台组", "boss"); err != nil {
+		t.Fatal(err)
+	}
+	_ = teams.AddMember(base, "team-t", "alice", model.TeamRoleMember)
+	_ = teams.AddMember(base, "team-t", "bob", model.TeamRoleMember)
+
+	// alice（scoped）建会话并挂团队
+	aliceCtx := tenant.NewContext(base, "alice")
+	sess, err := sessions.Create(aliceCtx, "incident", "排查", "h1", "", "", "", "", "alice", vAlice)
+	if err != nil {
+		t.Fatalf("建会话: %v", err)
+	}
+	if err := sessions.SetSessionTeam(aliceCtx, sess.SessionID, "team-t", vAlice); err != nil {
+		t.Fatalf("挂团队: %v", err)
+	}
+
+	// 同队 bob（scoped=生产谓词形态）：by-ID 读 + 驾驶面写全通
+	bobCtx := tenant.NewContext(base, "bob")
+	if ok, err := sessions.CanView(bobCtx, sess.SessionID, vBob); err != nil || !ok {
+		t.Fatalf("同队 by-ID 应可见（谓词不得拦守卫面）: ok=%v err=%v", ok, err)
+	}
+	if got, _, err := sessions.Get(bobCtx, sess.SessionID); err != nil || got == nil {
+		t.Fatalf("同队详情应可读: err=%v", err)
+	}
+	if _, err := sessions.Rename(bobCtx, sess.SessionID, "同队改名"); err != nil {
+		t.Fatalf("同队驾驶面写应通过（谓词不得静默 0 行）: %v", err)
+	}
+
+	// 队外 carol（scoped）：守卫判定不可见；MarkRead 落防枚举 404（批735 口径）
+	vCarol := identity.Viewer{Identity: "carol", Role: bianqueauth.RoleUser, IP: "1.1.1.3"}
+	carolCtx := tenant.NewContext(base, "carol")
+	if ok, err := sessions.CanView(carolCtx, sess.SessionID, vCarol); err != nil || ok {
+		t.Fatalf("队外应不可见: ok=%v err=%v", ok, err)
+	}
+	if err := sessions.MarkRead(carolCtx, sess.SessionID, vCarol); err == nil || !repo.IsNotFound(err) {
+		t.Fatalf("队外 MarkRead 应防枚举 404: err=%v", err)
+	}
 }

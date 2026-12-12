@@ -1,3 +1,22 @@
+// Package session 会话域服务。
+//
+// # 团队共享面逃生（2026-12-12，43 实弹根因；各导出数据方法首行）
+//
+// bq_session 带 creator 列 ⇒ 受批733 creator 行级谓词强制（gormx/tenant：
+// creator = tenant.FromContext(ctx) 无条件进 Query/Update/Delete）。但会话是
+// 团队共享资源（批94 读 / 共驾一期写）——谓词**无团队子句**，同队成员的 by-ID
+// 读写被拦成 404「不存在」/ 静默 0 行（实弹：列表经 ListSummaries 的
+// WithoutScope 豁免可见、详情却 404，共驾形同虚设；service 级测试因夹具不挂
+// EnableCreatorScope 而假绿）。
+//
+// 处置：本包全部导出数据方法入口统一 `ctx = tenant.WithoutScope(ctx)` 逃生
+// （与 ListSummaries/ListSessionSummariesPage 既有豁免同款单源纪律）。真判定
+// 在包内守卫族（canView/canDrive/canManage：属主/admin/同队/分享四档）与
+// handler 层守卫（sessGuard/driveGuard/manageGuard）；防枚举 404 由守卫失败
+// 承担（批735 口径不变——只是判定层从「谓词拦」上移到「守卫判」）。
+// 新增导出数据方法必须带该行（漏带=共享面 404 回归，方向是多拦不是少拦，
+// 不构成安全洞）；配置 setter（Set*/With*）与纯校验（ValidateExpert*）不碰
+// 会话行，不逃逸。
 package session
 
 import (
@@ -213,6 +232,7 @@ func (s *SessionSvc) canView(ctx context.Context, sess *model.Session, v identit
 
 // CanView 会话归属守卫（handler 各会话端点调用）：不可见返回 false（handler 落 403）。
 func (s *SessionSvc) CanView(ctx context.Context, sessionID string, v identity.Viewer) (bool, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	sess, err := repo.GetSession(ctx, s.db, sessionID)
 	if err != nil {
 		return false, err
@@ -226,6 +246,7 @@ func (s *SessionSvc) CanView(ctx context.Context, sessionID string, v identity.V
 // 驾驶面（注入/暂停/目标/审批回答等共驾操作）走 CanDrive——同队成员放开（团队共驾
 // 一期，就地翻案批次九十四 G2b「写不放开」；破坏面仍收在本守卫：共驾≠拆船）。
 func (s *SessionSvc) CanManage(ctx context.Context, sessionID string, v identity.Viewer) (bool, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	sess, err := repo.GetSession(ctx, s.db, sessionID)
 	if err != nil {
 		return false, err
@@ -241,6 +262,7 @@ func (s *SessionSvc) CanManage(ctx context.Context, sessionID string, v identity
 // 成员关系，匿名与分享读者不命中，分享仍只读）。isolation 关=旧全权语义。
 // 破坏面（删除/分享管理/挂摘团队）不走此闸，仍限 CanManage 属主/admin。
 func (s *SessionSvc) CanDrive(ctx context.Context, sessionID string, v identity.Viewer) (bool, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	sess, err := repo.GetSession(ctx, s.db, sessionID)
 	if err != nil {
 		return false, err
@@ -261,6 +283,7 @@ func (s *SessionSvc) CanDrive(ctx context.Context, sessionID string, v identity.
 // canView——报告此前完全绕过会话隔离（IDOR），任何登录者/匿名者枚举 case_id 即可读
 // 任意会话的终态报告。
 func (s *SessionSvc) CanViewCase(ctx context.Context, caseID string, v identity.Viewer) (bool, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	var sess model.Session
 	err := s.db.WithContext(ctx).Where("case_id = ?", caseID).First(&sess).Error
 	if ekiterrors.Is(err, gorm.ErrRecordNotFound) {
@@ -415,6 +438,7 @@ func normalizeCustomInstruction(s string) (string, error) {
 // tenant:iso 新建**自有行**（TeamID 缺省空；挂团走 SetSessionTeam 的成员闸）——
 // 本函数不读他租户数据，故服务层不做跨租户判定；团队派发闸见 ValidateExpertSlugFor。
 func (s *SessionSvc) Create(ctx context.Context, entry, input, host, cluster, expertSlug, policyMode, customInstruction, creator string, v identity.Viewer, fileIDs ...string) (*model.Session, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	return s.create(ctx, entry, input, host, cluster, expertSlug, policyMode, customInstruction, "", "", creator, v, fileIDs...)
 }
 
@@ -424,6 +448,7 @@ func (s *SessionSvc) Create(ctx context.Context, entry, input, host, cluster, ex
 //
 // tenant:iso 与 Create 同源：新建**自有行**，不读他租户数据（团队派发闸同 Create）。
 func (s *SessionSvc) CreateWithThinking(ctx context.Context, entry, input, host, cluster, expertSlug, policyMode, customInstruction, thinking, projectID, creator string, v identity.Viewer, fileIDs ...string) (*model.Session, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	return s.create(ctx, entry, input, host, cluster, expertSlug, policyMode, customInstruction, thinking, projectID, creator, v, fileIDs...)
 }
 
@@ -606,6 +631,7 @@ func cancelRaceOutcome(ctx context.Context, db *gorm.DB, sessionID, staleMsg str
 }
 
 func (s *SessionSvc) Cancel(ctx context.Context, sessionID, operator string) (*model.Session, bool, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	sess, err := repo.GetSession(ctx, s.db, sessionID)
 	if err != nil {
 		return nil, false, err
@@ -774,12 +800,15 @@ const readViewerLocal = "local"
 // MarkRead 打开会话即落已读游标（批六四八）：读权限守卫（不可读的会话标记无意义，
 // fetchDetail 也会先败）；幂等 upsert，重复打开无害。
 func (s *SessionSvc) MarkRead(ctx context.Context, sessionID string, v identity.Viewer) error {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	sess, err := repo.GetSession(ctx, s.db, sessionID)
 	if err != nil {
 		return err
 	}
 	if ok := s.canView(ctx, sess, v); !ok {
-		return ekiterrors.NewForbiddenError("无权访问该会话")
+		// 防枚举 404（批735 口径）：不可见与不存在对外同形（入口逃生后判定在此，
+		// 合成 notfound 与 repo.getOr404 同文案同 BizCode）。
+		return repo.NotFoundf("会话 %s 不存在", sessionID)
 	}
 	key := v.Identity
 	if key == "" {
@@ -802,12 +831,14 @@ func (s *SessionSvc) MarkRead(ctx context.Context, sessionID string, v identity.
 // 准入（2026-10-03 审计修复）：Fork 走 admitSessionPolicy 单源——配额照扣、审批分离
 // 钳制对继承的 PolicyMode 照常生效（此前原样复制源模式可绕开分离开关）。
 func (s *SessionSvc) Fork(ctx context.Context, sessionID, input string, v identity.Viewer) (*model.Session, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	src, err := repo.GetSession(ctx, s.db, sessionID)
 	if err != nil {
 		return nil, err
 	}
 	if ok := s.canView(ctx, src, v); !ok {
-		return nil, ekiterrors.NewForbiddenError("无权访问该会话")
+		// 防枚举 404（批735 口径，同 MarkRead）。
+		return nil, repo.NotFoundf("会话 %s 不存在", sessionID)
 	}
 	carry := input
 	if strings.TrimSpace(carry) == "" {
@@ -887,6 +918,7 @@ type SnapshotBundle struct {
 // 装配复用 Get，不复制 session/steps 的取数逻辑；会话不存在时返回与 Get 同款错误
 // （前端 404 分支不变）。
 func (s *SessionSvc) Snapshot(ctx context.Context, sessionID string) (*SnapshotBundle, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	sess, steps, err := s.Get(ctx, sessionID)
 	if err != nil {
 		return nil, err
@@ -904,6 +936,7 @@ func (s *SessionSvc) Snapshot(ctx context.Context, sessionID string) (*SnapshotB
 
 // Get 会话详情 + 环节列表。
 func (s *SessionSvc) Get(ctx context.Context, sessionID string) (*model.Session, []model.CaseStep, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	sess, err := repo.GetSession(ctx, s.db, sessionID)
 	if err != nil {
 		return nil, nil, err

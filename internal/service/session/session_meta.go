@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/golang-jwt/jwt/v4"
+	"github.com/oekit/gormx/tenant"
 	mw "github.com/oekit/middleware/contrib"
 	ekiterrors "github.com/oekit/pkg/errors"
 	"gorm.io/gorm"
@@ -28,6 +29,7 @@ import (
 // 团队须存在。空 teamSlug=摘除（回既有归属语义）。机创会话（告警/自动化/链）不挂团队
 // ——团队语义只对人为创建的会话成立。
 func (s *SessionSvc) SetSessionTeam(ctx context.Context, sessionID, teamSlug string, v identity.Viewer) error {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	if _, err := repo.GetSession(ctx, s.db, sessionID); err != nil {
 		return err
 	}
@@ -59,6 +61,7 @@ func (s *SessionSvc) SetSessionTeam(ctx context.Context, sessionID, teamSlug str
 // 摘要档只在协议投影（FinalReportJSON，批次一百三十七）在位时生效——文案轮/存量行无投影，
 // 诚实回退完整档（宁可给全文，不造一份缺证据细节的假摘要）；投影损坏同回退不炸面。
 func (s *SessionSvc) ReportByCase(ctx context.Context, caseID, view string) (string, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	var sess model.Session
 	err := s.db.WithContext(ctx).Where("case_id = ?", caseID).First(&sess).Error
 	if ekiterrors.Is(err, gorm.ErrRecordNotFound) {
@@ -82,6 +85,7 @@ func (s *SessionSvc) ReportByCase(ctx context.Context, caseID, view string) (str
 
 // SetGoal 绑定/替换会话目标：active 目标覆写 objective；终态目标重设=重新激活从零计轮。
 func (s *SessionSvc) SetGoal(ctx context.Context, sessionID, objective string) (*model.SessionTarget, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	if _, err := repo.GetSession(ctx, s.db, sessionID); err != nil {
 		return nil, err
 	}
@@ -103,6 +107,7 @@ func (s *SessionSvc) SetGoal(ctx context.Context, sessionID, objective string) (
 
 // CancelGoal 取消会话目标（active→cancelled 条件迁移；paused 目标亦可经此关闭）。
 func (s *SessionSvc) CancelGoal(ctx context.Context, sessionID string) (bool, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	tgt, err := repo.GetActiveTarget(ctx, s.db, sessionID)
 	if err != nil || tgt == nil {
 		return false, err
@@ -112,6 +117,7 @@ func (s *SessionSvc) CancelGoal(ctx context.Context, sessionID string) (bool, er
 
 // GetGoal 会话当前 active 目标（无则 nil）。
 func (s *SessionSvc) GetGoal(ctx context.Context, sessionID string) (*model.SessionTarget, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	return repo.GetActiveTarget(ctx, s.db, sessionID)
 }
 
@@ -141,6 +147,7 @@ func (s *SessionSvc) setSessionEnum(ctx context.Context, sessionID, mode, allowe
 // SetThinking 设置会话思考档位：auto|on|off（空=auto）。下一轮编排生效（本轮进行中的
 // 调用按已读取档位跑完）。
 func (s *SessionSvc) SetThinking(ctx context.Context, sessionID, mode string) (*model.Session, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	return s.setSessionEnum(ctx, sessionID, mode, "auto:on:off", func(c context.Context, sid, m string) error {
 		return repo.SetSessionThinking(c, s.db, sid, m)
 	})
@@ -148,6 +155,7 @@ func (s *SessionSvc) SetThinking(ctx context.Context, sessionID, mode string) (*
 
 // Rename 会话标题重命名（任意状态；标题列单写——首条 user_input 事件原文不动，历史不丢）。
 func (s *SessionSvc) Rename(ctx context.Context, sessionID, title string) (*model.Session, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	title = strings.TrimSpace(title)
 	if title == "" {
 		return nil, ekiterrors.NewBadRequestError("标题不能为空")
@@ -165,12 +173,14 @@ func (s *SessionSvc) Rename(ctx context.Context, sessionID, title string) (*mode
 
 // SessionMemory 会话压缩面行（详情页记忆面下发；无折叠行=nil）。
 func (s *SessionSvc) SessionMemory(ctx context.Context, sessionID string) (*model.SessionCompact, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	return repo.GetSessionCompact(ctx, s.db, sessionID)
 }
 
 // CompactSession 手动压缩（页面「立即压缩」，对标 ZCode /compact）：调度器 CompactNow
 // 无视压力阈值强制折叠一轮；running/waiting_approval 由调度器拒绝。
 func (s *SessionSvc) CompactSession(ctx context.Context, sessionID string) (bool, string, int, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	if s.sched == nil {
 		return false, "", 0, ekiterrors.NewBadRequestError("调度器未装配")
 	}
@@ -186,6 +196,7 @@ func (s *SessionSvc) CompactSession(ctx context.Context, sessionID string) (bool
 // 为批次二百零五双轨扩档，spec §6）。下一轮编排生效（进行中的轮按已读模式跑完）。
 // 模式只改流程选择，审批闸门/执行策略不受影响。
 func (s *SessionSvc) SetSessionMode(ctx context.Context, sessionID, mode string) (*model.Session, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	return s.setSessionEnum(ctx, sessionID, mode, "auto:quick:deep:general:explore", func(c context.Context, sid, m string) error {
 		return repo.SetSessionConvMode(c, s.db, sid, m)
 	})
@@ -195,6 +206,7 @@ func (s *SessionSvc) SetSessionMode(ctx context.Context, sessionID, mode string)
 // 不走 setSessionEnum 骨架——归一（TrimSpace）+限长校验+存在性+单列写+回读。空串=清除。
 // 下一轮编排生效（进行中的环节按已组装提示跑完）。
 func (s *SessionSvc) SetSessionInstruction(ctx context.Context, sessionID, instruction string) (*model.Session, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	instruction, err := normalizeCustomInstruction(instruction)
 	if err != nil {
 		return nil, err
@@ -216,6 +228,7 @@ func (s *SessionSvc) SetSessionInstruction(ctx context.Context, sessionID, instr
 // （plan 批准不执行，无自提自批放行动作）不受钳。L4/灾难命令黑名单任何模式不豁免为
 // 既有法律，本方法不改裁决矩阵。
 func (s *SessionSvc) SetPolicyMode(ctx context.Context, sessionID, mode string) (*model.Session, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	mode = strings.TrimSpace(strings.ToLower(mode))
 	if !policy.ValidMode(mode) {
 		return nil, ekiterrors.NewBadRequestError(fmt.Sprintf("policy_mode 非法: %q（confirm|auto|plan|full）", mode))
@@ -255,6 +268,7 @@ func (s *SessionSvc) SetPolicyMode(ctx context.Context, sessionID, mode string) 
 // tenant:iso 会话归属隔离在 handler manageGuard（属主或 admin）＋匿名强制缺省
 // 拒写——本函数按 session_id 定点改会话，不按 team_id 过滤读面。
 func (s *SessionSvc) SetModel(ctx context.Context, sessionID, profile string, v identity.Viewer) (*model.Session, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	profile = strings.TrimSpace(profile)
 	if profile != "" && s.modelProbe != nil && !s.modelProbe(ctx, profile, v) {
 		return nil, ekiterrors.NewBadRequestError(fmt.Sprintf("模型档案 %q 不可用（不存在/已停用/密钥未配/无权可见）；可选清单见 /api/v1/models，或置空回落平台缺省", profile))
@@ -293,6 +307,7 @@ func (s *SessionSvc) WithModelProbe(fn func(ctx context.Context, name string, v 
 // tenant:iso 会话归属隔离在 handler manageGuard（属主或 admin）——本函数按
 // session_id 定点改会话，不按 team_id 过滤读面。
 func (s *SessionSvc) SetSessionPinned(ctx context.Context, sessionID, slug string, v identity.Viewer) (*model.Session, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	slug = strings.TrimSpace(slug)
 	sess, err := repo.GetSession(ctx, s.db, sessionID)
 	if err != nil {
@@ -318,6 +333,7 @@ func (s *SessionSvc) SetSessionPinned(ctx context.Context, sessionID, slug strin
 // Delete 终态会话硬删（级联清事件/环节/审批）。运行中/等待审批/created 不可删——
 // 先取消收敛到终态再删；列表清理语义，不做软删（会话非审计主体，审计事件在 audit 面）。
 func (s *SessionSvc) Delete(ctx context.Context, sessionID string) error {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	sess, err := repo.GetSession(ctx, s.db, sessionID)
 	if err != nil {
 		return err
@@ -336,6 +352,7 @@ func (s *SessionSvc) Delete(ctx context.Context, sessionID string) error {
 // 详情/事件接口（查看者与控制台同权），撤销即失效。同一会话至多一条活跃分享，
 // 重复分享复用同 token（链接稳定），撤销后再次分享换新 token。
 func (s *SessionSvc) Share(ctx context.Context, sessionID, operator string) (*model.SessionShare, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	sess, err := repo.GetSession(ctx, s.db, sessionID)
 	if err != nil {
 		return nil, err
@@ -349,6 +366,7 @@ func (s *SessionSvc) Share(ctx context.Context, sessionID, operator string) (*mo
 
 // RevokeShare 撤销会话分享（幂等；撤销后旧链接 404）。
 func (s *SessionSvc) RevokeShare(ctx context.Context, sessionID string) error {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	return repo.RevokeSessionShare(ctx, s.db, sessionID)
 }
 
@@ -358,6 +376,7 @@ func (s *SessionSvc) RevokeShare(ctx context.Context, sessionID string) error {
 // （2026-09-22 生产开鉴权首日实弹）。权限边界：该 token 仅在 canView 的活跃分享豁免
 // 下可读对应会话，撤销分享即失效；role=anonymous 不得管理面，提问走匿名配额。
 func (s *SessionSvc) ResolveShare(ctx context.Context, token string) (string, string, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	row, err := repo.GetSessionShareByToken(ctx, s.db, token)
 	if err != nil {
 		if ekiterrors.Is(err, gorm.ErrRecordNotFound) {

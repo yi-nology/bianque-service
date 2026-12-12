@@ -6,9 +6,10 @@ package session
 // 测服务层（含创建面校验缝复用）——同名方法不同层，函数名错开防混淆。
 
 import (
-	identity "git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"strings"
 	"testing"
+
+	identity "git.enjoye.top/enjoydream/bianque/internal/service/identity"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"

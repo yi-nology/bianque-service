@@ -12,6 +12,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/oekit/gormx/tenant"
 	"github.com/oekit/pkg/encoding"
 	ekiterrors "github.com/oekit/pkg/errors"
 
@@ -22,6 +23,7 @@ import (
 )
 
 func (s *SessionSvc) RerunNode(ctx context.Context, sessionID, nodeID, mode string, v identity.Viewer) (*scheduler.RerunPlan, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	if s.sched == nil {
 		return nil, ekiterrors.NewBadRequestError("重跑面未装配（调度器缺失）")
 	}

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/oekit/gormx/tenant"
 	ekiterrors "github.com/oekit/pkg/errors"
 	"github.com/yi-nology/goagent-kernel/scheduling"
 
@@ -43,6 +44,7 @@ func queueAdmission(queued int) scheduling.Decision {
 // tenant:iso 会话归属隔离在 handler manageGuard（属主或 admin；分享只豁免读）——
 // 本函数按 session_id 定点写会话，不按 team_id 过滤读面，故服务层不做归属判定。
 func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, takeover bool, v identity.Viewer, fileIDs ...string) (*model.Session, bool, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	if text == "" {
 		return nil, false, ekiterrors.New("text 必填")
 	}
@@ -216,6 +218,7 @@ func (s *SessionSvc) queueClampCheck(ctx context.Context, sessionID string, inco
 
 // QueueList 会话排队条目（admitted，准入序）。
 func (s *SessionSvc) QueueList(ctx context.Context, sessionID string) ([]model.SessionInput, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	if _, err := s.repos().Sessions.Get(ctx, sessionID); err != nil {
 		return nil, err
 	}
@@ -225,6 +228,7 @@ func (s *SessionSvc) QueueList(ctx context.Context, sessionID string) ([]model.S
 // QueueDelete 单条移除：仅 admitted 可移除；移除留痕 queue_removed 事件（前端气泡
 // 「已移除」判定与审计依据）。
 func (s *SessionSvc) QueueDelete(ctx context.Context, sessionID string, inputID uint64) (bool, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	content, ok, err := s.repos().Inputs.Discard(ctx, sessionID, inputID)
 	if err != nil || !ok {
 		return ok, err
@@ -241,6 +245,7 @@ func (s *SessionSvc) QueueDelete(ctx context.Context, sessionID string, inputID 
 // 结算 taken_over + 本条接管入队）+ ErrSteered 协作中止当前轮。会话不在 running 时
 // 返回冲突。degraded=true = 取消句柄未命中（编排恰在收尾/他副本），降级排队续跑。
 func (s *SessionSvc) QueuePromote(ctx context.Context, sessionID string, inputID uint64) (*model.Session, bool, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	content, ok, err := s.repos().Inputs.Promote(ctx, sessionID, inputID)
 	if err != nil {
 		return nil, false, err
@@ -269,6 +274,7 @@ func (s *SessionSvc) QueuePromote(ctx context.Context, sessionID string, inputID
 // steer=true 表示「编辑并立即执行」——先落新文本再走 QueuePromote（同一行的接管语义 +
 // ErrSteered 协作中止当前轮），语义与前端「引导」一致。返回编辑后的队列快照供前端刷新。
 func (s *SessionSvc) QueueEdit(ctx context.Context, sessionID string, inputID uint64, text string, steer bool) ([]model.SessionInput, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return nil, ekiterrors.NewBadRequestError("内容不能为空")

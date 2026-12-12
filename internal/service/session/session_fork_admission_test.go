@@ -7,8 +7,9 @@ package session
 import (
 	"context"
 	"errors"
-	identity "git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"testing"
+
+	identity "git.enjoye.top/enjoydream/bianque/internal/service/identity"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/model"

@@ -216,8 +216,10 @@ func shareApprovalReadAllowed(v service.Viewer, approvalSessionID string) bool {
 	return v.Anonymous() && v.ShareSession != "" && v.ShareSession == approvalSessionID
 }
 
-// sessGuard 会话归属守卫（身份隔离面）：不可见落 403 并返回 false；not found 等错误
-// 照常 Fail。各会话端点在绑定参数后调一行 `if !sessGuard(...) { return }`。
+// sessGuard 会话归属守卫（身份隔离面）：不可见落 **404**（防枚举，批735 口径：
+// 跨用户 by-ID 与不存在对外同形，不泄露存在性——会话域入口 WithoutScope 逃生后
+// 判定层在此，谓词拦的 404 由守卫合成，文案/BizCode 与 repo.getOr404 同源）；
+// not found 等错误照常 Fail。各会话端点在绑定参数后调一行 `if !sessGuard(...) { return }`。
 func sessGuard(ctx context.Context, c *app.RequestContext, sessionID string) bool {
 	ok, err := deps.Sessions.CanView(ctx, sessionID, viewerOf(c))
 	if err != nil {
@@ -225,7 +227,7 @@ func sessGuard(ctx context.Context, c *app.RequestContext, sessionID string) boo
 		return false
 	}
 	if !ok {
-		failCoded(ctx, c, errcode.New(errcode.Forbidden, consts.StatusForbidden, "无权访问该会话"))
+		failSessionCoded(ctx, c, repo.NotFoundf("会话 %s 不存在", sessionID))
 		return false
 	}
 	return true
@@ -234,6 +236,8 @@ func sessGuard(ctx context.Context, c *app.RequestContext, sessionID string) boo
 // manageGuard 会话管理守卫（破坏面与归属面：删除/分享管理/挂摘团队）：属主或 admin；
 // 活跃分享只豁免读（分享可见≠可写）。驾驶面端点（注入/暂停/目标/审批回答等共驾操作）
 // 走 driveGuard——同队成员放开（团队共驾一期）。
+// 拒绝语义：可见但无管理权 → 403（对方已知会话存在，给出可行动的禁令）；
+// 根本不可见 → 404（防枚举，与 sessGuard 同形）。
 func manageGuard(ctx context.Context, c *app.RequestContext, sessionID string) bool {
 	ok, err := deps.Sessions.CanManage(ctx, sessionID, viewerOf(c))
 	if err != nil {
@@ -241,6 +245,13 @@ func manageGuard(ctx context.Context, c *app.RequestContext, sessionID string) b
 		return false
 	}
 	if !ok {
+		if v, verr := deps.Sessions.CanView(ctx, sessionID, viewerOf(c)); verr != nil {
+			failSessionCoded(ctx, c, verr)
+			return false
+		} else if !v {
+			failSessionCoded(ctx, c, repo.NotFoundf("会话 %s 不存在", sessionID))
+			return false
+		}
 		failCoded(ctx, c, errcode.New(errcode.Forbidden, consts.StatusForbidden, "无权操作该会话（仅属主或管理员）"))
 		return false
 	}
@@ -249,6 +260,7 @@ func manageGuard(ctx context.Context, c *app.RequestContext, sessionID string) b
 
 // driveGuard 会话驾驶守卫（共驾端点：注入/暂停/续跑/目标/队列/改名/审批回答等）：
 // 属主、admin 或同队成员（CanDrive）。破坏面仍走 manageGuard——共驾≠拆船。
+// 拒绝语义同 manageGuard：可见 → 403、不可见 → 404（防枚举）。
 func driveGuard(ctx context.Context, c *app.RequestContext, sessionID string) bool {
 	ok, err := deps.Sessions.CanDrive(ctx, sessionID, viewerOf(c))
 	if err != nil {
@@ -256,6 +268,13 @@ func driveGuard(ctx context.Context, c *app.RequestContext, sessionID string) bo
 		return false
 	}
 	if !ok {
+		if v, verr := deps.Sessions.CanView(ctx, sessionID, viewerOf(c)); verr != nil {
+			failSessionCoded(ctx, c, verr)
+			return false
+		} else if !v {
+			failSessionCoded(ctx, c, repo.NotFoundf("会话 %s 不存在", sessionID))
+			return false
+		}
 		failCoded(ctx, c, errcode.New(errcode.Forbidden, consts.StatusForbidden, "无权操作该会话（仅属主、团队成员或管理员）"))
 		return false
 	}

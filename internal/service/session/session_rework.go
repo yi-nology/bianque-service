@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/oekit/gormx/tenant"
 	"github.com/oekit/pkg/encoding"
 	ekiterrors "github.com/oekit/pkg/errors"
 
@@ -41,6 +42,7 @@ type ChainNodeTarget struct {
 
 // ChainNodeTargets 会话已执行链节点（chain_node 事件投影，node_id 字典序）。
 func (s *SessionSvc) ChainNodeTargets(ctx context.Context, sessionID string) ([]ChainNodeTarget, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	if _, err := repo.GetSession(ctx, s.db, sessionID); err != nil {
 		return nil, err
 	}
@@ -59,6 +61,7 @@ func (s *SessionSvc) ChainNodeTargets(ctx context.Context, sessionID string) ([]
 // ReworkApproval 退回重跑（#26）：驳回当前闸门，并以 targetNode 为起点续跑同一链。
 // 返回 true=已排程（驳回成功 + 新输入/锚点已落库，下一轮由派发面自动认领）。
 func (s *SessionSvc) ReworkApproval(ctx context.Context, approvalID, targetNode, note, by string) (bool, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	if s.sched == nil || s.approvals == nil {
 		return false, ekiterrors.NewBadRequestError("退回重跑面未装配（调度器/审批面缺失）")
 	}

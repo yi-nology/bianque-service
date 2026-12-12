@@ -28,6 +28,20 @@ func (approvalsHandlers) GetApproval(ctx context.Context, c *app.RequestContext)
 		return
 	}
 	a, err := deps.Approvals.Get(ctx, req.ApprovalID)
+	teamRead := false // ask_user 团队代答救援是否接管（见下方救援读）
+	if err != nil && repo.IsNotFound(err) {
+		// ask_user 团队代答救援读（共驾一期 2026-12-12）：提问卡 creator=会话属主
+		//（引擎自提），同队成员在自己桶里读不到——「单存在 + ask_user +
+		// CanDrive(会话)」三条件齐时 WithoutScope 续行（授权依据=会话驾驶权，
+		// 与委派救援同款逃生纪律）；否则按原 404 口径（不泄露存在性，批735 零变）。
+		if a2, gerr := deps.Approvals.Get(tenant.WithoutScope(ctx), req.ApprovalID); gerr == nil &&
+			a2.RequestType == model.RequestTypeAskUser {
+			if ok, derr := deps.Sessions.CanDrive(tenant.WithoutScope(ctx), a2.SessionID, viewerOf(c)); derr == nil && ok {
+				a, err, teamRead = a2, nil, true
+				ctx = tenant.WithoutScope(ctx) // 后续 DelegatedTo 投影查询同口径
+			}
+		}
+	}
 	if err != nil {
 		failCoded(ctx, c, err)
 		return
@@ -40,6 +54,8 @@ func (approvalsHandlers) GetApproval(ctx context.Context, c *app.RequestContext)
 	switch {
 	case shareApprovalReadAllowed(viewer, a.SessionID):
 		// 分享读者只读豁免：钉住会话的审批单放行（只读展示面）。
+	case teamRead:
+		// ask_user 团队代答读（共驾一期）：救援已验 CanDrive——提问卡回答者是会话对象。
 	case blockedShareReader(ctx, c):
 		return
 	case viewer.LoggedIn() && !viewer.Admin() && a.CreatedBy != viewer.Identity:
@@ -93,7 +109,17 @@ func (approvalsHandlers) Decide(ctx context.Context, c *app.RequestContext) {
 			}
 			a2, gerr := deps.Approvals.Get(tenant.WithoutScope(ctx), req.ApprovalID)
 			delegated := deps.Approvals.DelegatedTo(tenant.WithoutScope(ctx), req.ApprovalID)
-			if gerr != nil || delegated != viewer.Identity || a2.CreatedBy == viewer.Identity {
+			// ask_user 团队代答救援读（共驾一期 2026-12-12）：提问卡 creator=会话属主
+			//（引擎自提），同队成员在自己桶里读不到——「单存在 + ask_user +
+			// CanDrive(会话)」三条件齐时 WithoutScope 续行（授权依据=会话驾驶权，
+			// 与委派救援同款逃生纪律）；否则维持委派判据与原 404 口径（批735 零变）。
+			teamAnswer := false
+			if gerr == nil && a2.RequestType == model.RequestTypeAskUser {
+				if ok, derr := deps.Sessions.CanDrive(tenant.WithoutScope(ctx), a2.SessionID, viewer); derr == nil && ok {
+					teamAnswer = true
+				}
+			}
+			if !teamAnswer && (gerr != nil || delegated != viewer.Identity || a2.CreatedBy == viewer.Identity) {
 				failCoded(ctx, c, err)
 				return
 			}

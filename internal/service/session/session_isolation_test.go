@@ -2,10 +2,11 @@ package session
 
 import (
 	"context"
-	repo "git.enjoye.top/enjoydream/bianque/internal/repo"
 	"strings"
 	"testing"
 	"time"
+
+	repo "git.enjoye.top/enjoydream/bianque/internal/repo"
 
 	mw "github.com/oekit/middleware/contrib"
 

@@ -13,6 +13,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/oekit/gormx/tenant"
 	ekiterrors "github.com/oekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -25,6 +26,7 @@ import (
 //
 // Replay 回放历史会话（inputOverride 空=用源会话首条 user_input）。
 func (s *SessionSvc) Replay(ctx context.Context, v identity.Viewer, sourceSessionID, inputOverride string) (*model.Session, error) {
+	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
 	src, err := repo.GetSession(ctx, s.db, strings.TrimSpace(sourceSessionID))
 	if err != nil {
 		return nil, err

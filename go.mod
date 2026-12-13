@@ -33,17 +33,17 @@ require (
 	github.com/oagentkit/toolgate v0.18.0
 	github.com/oagentkit/toolname v0.2.1
 	github.com/oagentkit/tools v0.19.1
-	github.com/oekit/authx v0.19.0
+	github.com/oekit/authx v0.19.1
 	github.com/oekit/bootstrap v0.9.2
 	github.com/oekit/bootstrap/nacos v0.3.28
-	github.com/oekit/concurrency v0.47.0
+	github.com/oekit/concurrency v0.51.0
 	github.com/oekit/gormx v0.17.1
 	github.com/oekit/hertz v0.19.3
 	github.com/oekit/logx v0.15.1
 	github.com/oekit/metrics v0.4.4
-	github.com/oekit/middleware v0.30.1
+	github.com/oekit/middleware v0.31.0
 	github.com/oekit/network v0.16.0
-	github.com/oekit/pkg v0.78.0
+	github.com/oekit/pkg v0.82.0
 	github.com/oekit/registry/nacos v0.4.2
 	github.com/oekit/timertask v0.6.4
 	github.com/oekit/timertask/redis v0.5.1
@@ -191,13 +191,13 @@ require (
 	github.com/nats-io/nuid v1.0.1 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/nikolalohinski/gonja v1.5.3 // indirect
-	github.com/oekit/core v0.23.0 // indirect
+	github.com/oekit/core v0.23.1 // indirect
 	github.com/oekit/core/transport/hertzbridge v0.1.2 // indirect
 	github.com/oekit/nns v0.14.1 // indirect
 	github.com/oekit/nns/nacos v0.2.0 // indirect
-	github.com/oekit/registry v0.11.4 // indirect
-	github.com/oekit/registry/nacosimpl v0.3.2 // indirect
-	github.com/oekit/workflow v0.11.6 // indirect
+	github.com/oekit/registry v0.11.5 // indirect
+	github.com/oekit/registry/nacosimpl v0.3.4 // indirect
+	github.com/oekit/workflow v0.11.7 // indirect
 	github.com/open-dingtalk/dingtalk-stream-sdk-go v0.9.1 // indirect
 	github.com/orcaman/concurrent-map v0.0.0-20210501183033-44dafcb38ecc // indirect
 	github.com/pelletier/go-toml/v2 v2.4.3 // indirect

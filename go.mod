@@ -193,8 +193,8 @@ require (
 	github.com/nikolalohinski/gonja v1.5.3 // indirect
 	github.com/oekit/core v0.23.1 // indirect
 	github.com/oekit/core/transport/hertzbridge v0.1.2 // indirect
-	github.com/oekit/nns v0.14.1 // indirect
-	github.com/oekit/nns/nacos v0.2.0 // indirect
+	github.com/oekit/nns v0.14.2 // indirect
+	github.com/oekit/nns/nacos v0.2.1 // indirect
 	github.com/oekit/registry v0.11.5 // indirect
 	github.com/oekit/registry/nacosimpl v0.3.4 // indirect
 	github.com/oekit/workflow v0.11.7 // indirect

@@ -281,8 +281,8 @@ func TestProcessesHandler(t *testing.T) {
 			t.Fatalf("got %s", text)
 		}
 		wantCmds := []string{
-			"o=$(ps -eo pid,ppid,user,%cpu,%mem,rss,stat,start,cmd --sort=-%cpu 2>/dev/null); [ -n \"$o\" ] || o=$(ps -o pid,ppid,user,vsz,rss,stat,comm 2>/dev/null); [ -n \"$o\" ] && printf '%s\\n' \"$o\" | head -21",
-			"o=$(ps -eo user --no-headers 2>/dev/null | sort | uniq -c | sort -rn | head -10); [ -n \"$o\" ] || o=$(ps -o user 2>/dev/null | tail -n +2 | sort | uniq -c | sort -rn | head -10); [ -n \"$o\" ] && printf '%s\\n' \"$o\"",
+			"o=$(ps -eo pid,ppid,user,%cpu,%mem,rss,stat,start,cmd --sort=-%cpu 2>/dev/null); [ -n \"$o\" ] || o=$(ps -Ao pid,ppid,user,vsz,rss,stat,comm 2>/dev/null); [ -n \"$o\" ] || o=$(ps -o pid,ppid,user,vsz,rss,stat,comm 2>/dev/null); [ -n \"$o\" ] && printf '%s\\n' \"$o\" | head -21",
+			"o=$(ps -eo user --no-headers 2>/dev/null | sort | uniq -c | sort -rn | head -10); [ -n \"$o\" ] || o=$(ps -Ao user 2>/dev/null | tail -n +2 | sort | uniq -c | sort -rn | head -10); [ -n \"$o\" ] || o=$(ps -o user 2>/dev/null | tail -n +2 | sort | uniq -c | sort -rn | head -10); [ -n \"$o\" ] && printf '%s\\n' \"$o\"",
 		}
 		if !reflect.DeepEqual(*got, wantCmds) {
 			t.Fatalf("executor 收到 %v, want %v", *got, wantCmds)
@@ -319,7 +319,7 @@ func TestProcessesHandler(t *testing.T) {
 			map[string]any{"host": "localhost", "filter": " nginx "}); isErr {
 			t.Fatal("filter 应合法")
 		}
-		want := "o=$(ps -eo pid,ppid,user,%cpu,%mem,rss,stat,start,cmd --sort=-%cpu 2>/dev/null); [ -n \"$o\" ] || o=$(ps -o pid,ppid,user,vsz,rss,stat,comm 2>/dev/null); printf '%s\\n' \"$o\" | grep -F -i nginx | head -21"
+		want := "o=$(ps -eo pid,ppid,user,%cpu,%mem,rss,stat,start,cmd --sort=-%cpu 2>/dev/null); [ -n \"$o\" ] || o=$(ps -Ao pid,ppid,user,vsz,rss,stat,comm 2>/dev/null); [ -n \"$o\" ] || o=$(ps -o pid,ppid,user,vsz,rss,stat,comm 2>/dev/null); printf '%s\\n' \"$o\" | grep -F -i nginx | head -21"
 		if (*got)[0] != want {
 			t.Fatalf("list_cmd = %s, want %s", (*got)[0], want)
 		}

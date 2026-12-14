@@ -434,6 +434,107 @@ func sysctlGuard(argv []string) string {
 	return ""
 }
 
+// ---- macOS 只读面（Darwin 无 /proc，top/launchctl/log/diskutil/pmset/csrutil 是主力）----
+
+// topGuard 只放批量模式（-l <n>）：交互/流式 top 会挂满预算。
+func topGuard(argv []string) string {
+	for i := 1; i < len(argv); i++ {
+		if argv[i] == "-l" {
+			if i+1 >= len(argv) {
+				return "-l requires a sample count"
+			}
+			return ""
+		}
+		if strings.HasPrefix(argv[i], "-l") && len(argv[i]) > 2 {
+			return ""
+		}
+	}
+	return "top requires -l <n> (batch mode; interactive/streaming form rejected)"
+}
+
+// launchctlGuard 只放查询子命令；kickstart/bootout/bootstrap/enable/disable/load/unload
+// /setenv 等变更面一律拒。
+func launchctlGuard(argv []string) string {
+	sub, _ := firstPositional(argv, map[string]bool{
+		"-u": true, "-d": true, "-p": true, "-x": true, "-D": true, "-P": true,
+	})
+	if sub == "" {
+		return "" // 裸 launchctl 只打印 usage
+	}
+	switch sub {
+	case "list", "print", "blame", "procinfo", "getenv", "manager", "help":
+		return ""
+	default:
+		return fmt.Sprintf("subcommand %q is not read-only (list/print/blame/procinfo only)", sub)
+	}
+}
+
+// macLogGuard 只放 `log show`（必须带 --last/--start 界窗）与 `log stats`。
+// stream/collect/erase/config 会流式挂起或改日志配置，拒。
+func macLogGuard(argv []string) string {
+	sub, _ := firstPositional(argv, map[string]bool{
+		"--last": true, "--start": true, "--end": true, "--predicate": true,
+		"--style": true, "--process": true, "--pid": true, "--source": true,
+	})
+	switch sub {
+	case "stats":
+		return ""
+	case "show":
+		if !hasArgPrefix(argv, "--last") && !hasArgPrefix(argv, "--start") {
+			return "log show requires --last <window> or --start <ts> (unbounded rejected)"
+		}
+		return ""
+	case "":
+		return ""
+	default:
+		return fmt.Sprintf("subcommand %q is not read-only (show with --last/--start, or stats)", sub)
+	}
+}
+
+// diskutilGuard 只放 list/info；erase/partition/mount/repair 等变更面拒。
+func diskutilGuard(argv []string) string {
+	sub, _ := firstPositional(argv, map[string]bool{"-plist": true})
+	if sub == "" {
+		return "diskutil requires list/info"
+	}
+	if sub == "list" || sub == "info" {
+		return ""
+	}
+	return fmt.Sprintf("subcommand %q is not read-only (list/info only)", sub)
+}
+
+// pmsetGuard 只放 -g 查询族；-a/-b/-c/-u/-s 是电源策略写入，拒。
+func pmsetGuard(argv []string) string {
+	for i := 1; i < len(argv); i++ {
+		if argv[i] == "-g" || strings.HasPrefix(argv[i], "-g") {
+			return ""
+		}
+		if strings.HasPrefix(argv[i], "-") {
+			return fmt.Sprintf("flag %q is not read-only (only -g queries)", argv[i])
+		}
+	}
+	return "pmset requires -g (query mode)"
+}
+
+// csrutilGuard 只放 status。
+func csrutilGuard(argv []string) string {
+	sub, _ := firstPositional(argv, nil)
+	if sub == "status" {
+		return ""
+	}
+	return "csrutil only allows status"
+}
+
+// hasArgPrefix 参数表里是否存在 `--flag` 或 `--flag=value`。
+func hasArgPrefix(argv []string, flag string) bool {
+	for _, a := range argv[1:] {
+		if a == flag || strings.HasPrefix(a, flag+"=") {
+			return true
+		}
+	}
+	return false
+}
+
 func opensslGuard(argv []string) string {
 	subs := map[string]bool{"s_client": true, "x509": true, "version": true, "verify": true}
 	valueFlags := map[string]bool{"-connect": true, "-servername": true, "-CAfile": true, "-cert": true, "-key": true}

@@ -248,6 +248,8 @@ var plainReadCmds = map[string]bool{
 	"sestatus": true, "getenforce": true, "nkvers": true,
 	// 系统事实
 	"uname": true, "id": true, "whoami": true, "w": true,
+	// macOS 只读事实（Darwin 无 /proc；vm_stat/sw_vers/ioreg 是主力采集面）
+	"vm_stat": true, "sw_vers": true, "ioreg": true,
 }
 
 // firstPositional 找首个非旗标 token（跳过值接旗标与其值）。返回 token 与下标。
@@ -351,6 +353,13 @@ var guardedBins = map[string]func(argv []string) string{
 	"hostname":    hostnameGuard,
 	"timedatectl": timedatectlGuard,
 	"ethtool":     ethtoolGuard,
+	// macOS 只读面（Darwin 诊断主力；写子命令/流式形态逐条拦）
+	"top":       topGuard,
+	"launchctl": launchctlGuard,
+	"log":       macLogGuard,
+	"diskutil":  diskutilGuard,
+	"pmset":     pmsetGuard,
+	"csrutil":   csrutilGuard,
 }
 
 var kafkaBinRe = regexp.MustCompile(`^kafka-(consumer-groups|topics|log-dirs|get-offsets|broker-api-versions|configs)\.sh$`)

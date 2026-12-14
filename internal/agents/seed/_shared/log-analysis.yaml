@@ -15,6 +15,7 @@ tools:
   allow:
   - get_logs
   - get_system_inventory
+  - run_readonly_commands
 dispatch_allow:
 - specialists/memory-analysis
 - platform/knowledge-base

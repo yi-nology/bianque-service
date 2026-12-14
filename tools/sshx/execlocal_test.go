@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -12,9 +14,27 @@ import (
 	"github.com/oekit/pkg/timex/clocktest"
 )
 
-// 假时钟 = clocktest.FakeClock（批732 替换原手搓 fakeClock 结构）：按步推进驱动
-// BatchLocal 的共享预算消耗（不依赖真实 sleep，超限分支确定性覆盖）；生产缝仍是
-// func() time.Time，clk.Now 方法值直接喂入。
+// 超时必须回收整个进程组：CommandContext 只杀 /bin/sh 时，后台孙进程会继续跑
+// （实弹：log show --last 24h 超时重试后累积多个进程）。用「孙进程延时写标记」
+// 证明 SIGKILL 落到了进程组，而不是只结束了 shell。
+func TestExecOneKillsProcessGroupOnTimeout(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "alive")
+	script := fmt.Sprintf(`(sleep 2; echo alive > %q) & wait`, marker)
+	start := time.Now()
+	_, _, err := execOne(script, 200*time.Millisecond, 0)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err=%v, want DeadlineExceeded", err)
+	}
+	if elapsed := time.Since(start); elapsed > 1500*time.Millisecond {
+		t.Fatalf("execOne blocked %s after timeout", elapsed)
+	}
+	// 孙进程若无组杀将在 ~2s 时写标记；等到 2.5s 仍无标记=已被回收。
+	time.Sleep(2500 * time.Millisecond)
+	if _, statErr := os.Stat(marker); statErr == nil {
+		t.Fatal("background grandchild survived timeout (marker written)")
+	}
+}
 
 type execCall struct {
 	cmd     string

@@ -115,6 +115,20 @@ func execOne(c string, timeout time.Duration, capBytes int64) (string, string, e
 	defer cancel()
 	stdout, stderr := newSyncBuf(capBytes), newSyncBuf(capBytes)
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", c)
+	// 进程组隔离（2026-12-13 超时孙进程泄漏修）：CommandContext 缺省只 kill
+	// /bin/sh，`log show --last 24h | grep ...` 这类管道/后台孙进程会在超时后
+	// 继续跑——实弹见多次重试后累积多个 log show，拖 IO 且污染下一轮采集。
+	// Setpgid 后按负 pid 杀整组；ESRCH=已退出（正常竞态）不报错。
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+			return err
+		}
+		return nil
+	}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	// WaitDelay 兜底：超时 kill 掉 /bin/sh 后，孙进程（如 sleep）会继承并占住
 	// stdout/stderr 管道，Wait 默认排空管道会一直阻塞到孙进程退出，导致超时

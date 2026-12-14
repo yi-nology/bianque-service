@@ -207,18 +207,20 @@ func processesHandler() server.ToolHandlerFunc {
 		filter := req.GetString("filter", "")
 		// GNU ps -eo/--sort 在 BusyBox（Alpine）/BSD（macOS）静默空输出（2>/dev/null
 		// 吞错，实弹 2026-09-25 生产容器 get_processes 全空）——先取 GNU 形，空则回退
-		// BusyBox 列形态（无 %cpu/%mem，排序退化为默认序）；filter 在选型后统一施加，
-		// 两形态过滤语义一致（与 perfCmds top_*_procs 同款，2026-09-25 tools 实弹批次）。
+		// BSD 全进程形（`ps -Ao`：macOS/BSD 的 `-o` 不带 -A 只列当前终端会话，实弹
+		// 金标准 r4「get_processes 仅 2 zsh」），再回退 BusyBox 列形态（无 %cpu/%mem，
+		// 排序退化为默认序）；filter 在选型后统一施加，各形态过滤语义一致。
 		gnu := fmt.Sprintf("ps -eo pid,ppid,user,%%cpu,%%mem,rss,stat,start,cmd --sort=%s 2>/dev/null", sortFlag)
+		bsd := "ps -Ao pid,ppid,user,vsz,rss,stat,comm 2>/dev/null"
 		busybox := "ps -o pid,ppid,user,vsz,rss,stat,comm 2>/dev/null"
 		var listCmd string
 		if f := strings.TrimSpace(filter); f != "" {
 			q := sshx.ShellQuote(f)
-			listCmd = fmt.Sprintf(`o=$(%s); [ -n "$o" ] || o=$(%s); printf '%%s\n' "$o" | grep -F -i %s | head -21`, gnu, busybox, q)
+			listCmd = fmt.Sprintf(`o=$(%s); [ -n "$o" ] || o=$(%s); [ -n "$o" ] || o=$(%s); printf '%%s\n' "$o" | grep -F -i %s | head -21`, gnu, bsd, busybox, q)
 		} else {
-			listCmd = fmt.Sprintf(`o=$(%s); [ -n "$o" ] || o=$(%s); [ -n "$o" ] && printf '%%s\n' "$o" | head -21`, gnu, busybox)
+			listCmd = fmt.Sprintf(`o=$(%s); [ -n "$o" ] || o=$(%s); [ -n "$o" ] || o=$(%s); [ -n "$o" ] && printf '%%s\n' "$o" | head -21`, gnu, bsd, busybox)
 		}
-		procsByUser := `o=$(ps -eo user --no-headers 2>/dev/null | sort | uniq -c | sort -rn | head -10); [ -n "$o" ] || o=$(ps -o user 2>/dev/null | tail -n +2 | sort | uniq -c | sort -rn | head -10); [ -n "$o" ] && printf '%s\n' "$o"`
+		procsByUser := `o=$(ps -eo user --no-headers 2>/dev/null | sort | uniq -c | sort -rn | head -10); [ -n "$o" ] || o=$(ps -Ao user 2>/dev/null | tail -n +2 | sort | uniq -c | sort -rn | head -10); [ -n "$o" ] || o=$(ps -o user 2>/dev/null | tail -n +2 | sort | uniq -c | sort -rn | head -10); [ -n "$o" ] && printf '%s\n' "$o"`
 		sel := []cmdEntry{
 			{"process_list", listCmd},
 			{"procs_by_user", procsByUser},

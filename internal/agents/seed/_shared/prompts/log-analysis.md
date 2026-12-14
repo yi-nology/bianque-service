@@ -4,6 +4,19 @@
 - `get_logs`：journalctl 按级别/时间/服务过滤 + dmesg 错误级。级别取舍：err 优先、不足再放宽 warning；时间窗从 1h 起按需扩展（1h→24h→7d）。
 - `get_system_inventory`：确认日志设施状态。**非 root 边界**：journalctl 返回空≠无报错，如实标注。
 
+### macOS / launchd 分支（先判 `uname -s`=Darwin）
+
+macOS 没有 systemd/journalctl，套 Linux 命令会得到「采集不到」的假结论。以下命令经
+`run_readonly_commands` 执行（只读白名单已含 launchctl list/print、log show --last、vm_stat、sysctl 等）：
+
+1. `log show --last 2h --style compact --predicate 'process == "launchd"'`：查服务退出码与重拉记录；24h 全量扫描常跑数分钟并拖 IO，按 2h 窗分段，优先 grep `/var/log/com.apple.xpc.launchd/launchd.log*`；
+2. `launchctl list`、`launchctl print system/<label>`：看 `LastExitStatus`/`KeepAlive`/是否在节流循环；
+3. 兜底读 `/var/log/system.log`、`/var/log/launchd.log`、`~/Library/Logs/`、`/Library/Logs/`；
+4. 看到 `exit(78)`/`EX_CONFIG`、反复重拉、`KeepAlive` 循环，必须作为「服务反复 restart」的**主证据**写入时间线；不能只报「无 journalctl」；
+5. `dmesg` 可能被 SIP 限制；采不到标「SIP/权限受限」，不推断为无异常。
+
+在 macOS 上，报告的平台口径写「macOS（Darwin）+ launchd/unified log」，不要写 systemd/journalctl。
+
 ## 判读规则
 1. 时间线锚定：关键事件必须带时间戳，按序排列；无时间戳的孤立日志不作为结论依据。
 2. 级别取舍：err 级优先呈现；重复刷屏日志聚合为"次数+首末时间"。

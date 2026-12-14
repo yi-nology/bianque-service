@@ -143,6 +143,22 @@ func TestValidateReadonly(t *testing.T) {
 		`mysql -h db01 -e 'SHOW GLOBAL STATUS LIKE "Threads%";'`,
 		"docker stats --no-stream",
 		"docker events --since 10m --until 1m",
+		// macOS 只读面（Darwin 无 /proc；金标准 r4 采集面缺口）
+		"vm_stat",
+		"sw_vers",
+		"ioreg -l | head -20",
+		"top -l 1 -o cpu -n 10",
+		"top -l1",
+		"launchctl list",
+		"launchctl print system/com.apple.foo",
+		"log show --last 24h --style compact --predicate 'process == \"launchd\"'",
+		"log stats",
+		"diskutil list",
+		"diskutil info /",
+		"pmset -g",
+		"pmset -g batt",
+		"csrutil status",
+		"sysctl vm.swapusage",
 	}
 	rejected := map[string]string{
 		// 结构层
@@ -307,6 +323,19 @@ func TestValidateReadonly(t *testing.T) {
 		"LD_PRELOAD=/tmp/evil.so cat /etc/passwd":            "LD_PRELOAD 劫持",
 		"sudo LD_LIBRARY_PATH=/tmp/x redis-cli INFO":         "sudo LD_LIBRARY_PATH 劫持",
 		"redis-cli -r -1 INFO":                               "redis 无限重复",
+		// macOS 只读面的写/流式形态
+		"top": "top 无 -l 交互流式",
+		"launchctl kickstart -k system/com.apple.foo": "launchctl 重启",
+		"launchctl bootout gui/501/com.foo":           "launchctl 卸载",
+		"launchctl setenv FOO bar":                    "launchctl 写环境",
+		"log stream --predicate 'process == \"x\"'":   "log 流式",
+		"log show --style compact":                    "log show 无界",
+		"log collect --last 1h":                       "log collect",
+		"log erase --all":                             "log 清空",
+		"diskutil eraseDisk APFS X disk2":             "diskutil 抹盘",
+		"diskutil mount disk2":                        "diskutil 挂载",
+		"pmset -a sleep 0":                            "pmset 写策略",
+		"csrutil disable":                             "csrutil 关 SIP",
 	}
 	for _, cmd := range accepted {
 		if err := validateReadonly(cmd); err != nil {

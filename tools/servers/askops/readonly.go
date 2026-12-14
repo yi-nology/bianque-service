@@ -55,6 +55,15 @@ func validateSegment(seg string) string {
 	if len(argv) == 0 {
 		return "empty segment"
 	}
+	return validateArgv(argv)
+}
+
+// validateArgv 单条 argv 受审（validateSegment 的 argv 面；docker exec 内层命令
+// 复用同一套白名单+逐二进制守卫，安全模型不因容器内层而放宽）。
+func validateArgv(argv []string) string {
+	if len(argv) == 0 {
+		return "empty command"
+	}
 	if argv[0] == "sudo" {
 		argv = argv[1:]
 		// sudo 自身的身份切换旗标（-u root / --group=wheel）：剥掉再审目标命令

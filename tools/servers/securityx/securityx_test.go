@@ -1286,11 +1286,13 @@ func TestRegisterAndManifest(t *testing.T) {
 //      collect_process_info total_count 恒 0、collect_network_status 采集面全空）----
 
 func TestCollectProcessInfoBusyBoxFallback(t *testing.T) {
-	// 生产实态：-eo + --sort 主查询失败，无 sort 的 allPs 反而成功 → 只降级主查询。
+	// 生产实态：-eo + --sort 主查询失败 → BSD -Ao 中间形同败（BusyBox 无 -A）→
+	// 落 BusyBox 最小形；无 sort 的 allPs 反而成功 → allPs 不重跑。
 	calls := withRun(t, []RunResult{
 		rcResult(127, "", "ps: unrecognized option: sort=-pcpu"), // ps -eo --sort
 		okResult("0.52 0.58 0.59 2/500 1234"),                    // loadavg
 		okResult("  10     1 Ssl   nginx"),                       // allPs（成功，不重跑）
+		rcResult(127, "", "ps: unrecognized option: A"),          // ps -Ao（BSD 中间形同败）
 		okResult("  PID  PPID USER     STAT COMMAND     ARGS\n" +
 			"   10     1 root     Ssl  nginx       nginx: master process nginx"),
 	})
@@ -1299,11 +1301,14 @@ func TestCollectProcessInfoBusyBoxFallback(t *testing.T) {
 	if d["total_count"] != float64(1) {
 		t.Fatalf("降级后 total_count 应 1: %v", d)
 	}
-	if !reflect.DeepEqual((*calls)[3].argv, []string{"ps", "-o", "pid,ppid,user,stat,comm,args"}) {
-		t.Errorf("降级 ps -o = %v", (*calls)[3].argv)
+	if !reflect.DeepEqual((*calls)[3].argv, []string{"ps", "-Ao", "pid,ppid,user,pcpu,pmem,stat,comm,args"}) {
+		t.Errorf("BSD 中间形 = %v", (*calls)[3].argv)
 	}
-	if len((*calls)) != 4 {
-		t.Errorf("allPs 成功不应重跑（应 4 次调用）: %d", len(*calls))
+	if !reflect.DeepEqual((*calls)[4].argv, []string{"ps", "-o", "pid,ppid,user,stat,comm,args"}) {
+		t.Errorf("降级 ps -o = %v", (*calls)[4].argv)
+	}
+	if len((*calls)) != 5 {
+		t.Errorf("allPs 成功不应重跑（应 5 次调用）: %d", len(*calls))
 	}
 	top, _ := d["top_processes"].([]any)
 	if len(top) != 1 {
@@ -1316,11 +1321,12 @@ func TestCollectProcessInfoBusyBoxFallback(t *testing.T) {
 }
 
 func TestCollectProcessInfoBusyBoxFullFallback(t *testing.T) {
-	// 全 -eo 面失败（连无 sort 的都挂）：allPs 同步降级，僵尸照常解析。
+	// 全 -eo 面失败（连无 sort 的都挂）+ BSD -Ao 中间形同败：allPs 同步降级，僵尸照常解析。
 	calls := withRun(t, []RunResult{
-		rcResult(127, "", "not found"),
-		okResult("0.10 0.20 0.30 1/100 999"),
-		rcResult(127, "", "not found"),
+		rcResult(127, "", "not found"),                           // gnu --sort
+		okResult("0.10 0.20 0.30 1/100 999"),                     // loadavg
+		rcResult(127, "", "not found"),                           // allPs -eo
+		rcResult(127, "", "ps: unrecognized option: A"),          // ps -Ao（BSD 中间形同败）
 		okResult("  PID  PPID USER     STAT COMMAND     ARGS\n   7     1 root     S    sh          sh\n   9     1 root     Zs   cat         [cat] <defunct>"),
 		okResult("  PID  PPID STAT  COMMAND\n    7     1 S     sh\n    9     1 Zs    cat"),
 	})
@@ -1332,11 +1338,44 @@ func TestCollectProcessInfoBusyBoxFullFallback(t *testing.T) {
 	if d["zombie_count"] != float64(1) {
 		t.Fatalf("zombie_count 应 1: %v", d)
 	}
-	if !reflect.DeepEqual((*calls)[4].argv, []string{"ps", "-o", "pid,ppid,stat,comm"}) {
-		t.Errorf("allPs 降级 = %v", (*calls)[4].argv)
+	if !reflect.DeepEqual((*calls)[5].argv, []string{"ps", "-o", "pid,ppid,stat,comm"}) {
+		t.Errorf("allPs 降级 = %v", (*calls)[5].argv)
 	}
 	if !strings.Contains(got, `"message":"process information collected"`) {
 		t.Errorf("message 错: %s", got)
+	}
+}
+
+func TestCollectProcessInfoBSDFallback(t *testing.T) {
+	// macOS 实弹（金标准 r6 sec-miner total_count=5 病根）：GNU --sort 形必空 →
+	// BSD -Ao 全进程形接住（pcpu/pmem 别名可用）→ Go 侧 pcpu 稳定补排。
+	calls := withRun(t, []RunResult{
+		rcResult(1, "", "ps: unrecognized option: sort=-pcpu"), // gnu --sort 败
+		okResult("1.00 2.00 3.00 1/500 999"),                   // loadavg
+		okResult("  10     1 Ssl   nginx"),                     // allPs -eo 成功（macOS 可用）
+		okResult(psHeader() + "\n" +
+			"  10     1 root      5.0  1.0 Ssl  nginx           nginx: master\n" +
+			"  11    10 www      90.0  0.5 S    nginx           nginx: worker\n" +
+			"  12     1 root      0.0  0.0 Zs   zombie-proc     [zombie] <defunct>"),
+	})
+	got := collectProcessInfoJSON("h", "", 30)
+	d := dataOf(t, got)
+	if d["total_count"] != float64(3) {
+		t.Fatalf("BSD 形 total_count 应 3（全进程面）: %v", d)
+	}
+	if !reflect.DeepEqual((*calls)[3].argv, []string{"ps", "-Ao", "pid,ppid,user,pcpu,pmem,stat,comm,args"}) {
+		t.Errorf("BSD 中间形 argv = %v", (*calls)[3].argv)
+	}
+	if len(*calls) != 4 {
+		t.Errorf("BSD 成功后不应再降级（应 4 次调用）: %d", len(*calls))
+	}
+	top, _ := d["top_processes"].([]any)
+	if len(top) != 3 {
+		t.Fatalf("top_processes 应 3: %v", d)
+	}
+	// Go 侧 pcpu 降序补排：90.0 应升首位（BSD ps 默认 PID 序为 10,11,12）
+	if p0, ok := top[0].(map[string]any); !ok || p0["pid"] != "11" {
+		t.Errorf("pcpu 降序补排失效（首行应 pid=11/90.0%%）: %v", top[0])
 	}
 }
 

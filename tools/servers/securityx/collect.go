@@ -500,12 +500,27 @@ type procData struct {
 	LoadAverage  []string      `json:"load_average"`
 }
 
+// kvPCPU 取 pcpu 列数值（缺列/非数按 0——BusyBox 降级形无 pcpu 字段）。
+func kvPCPU(p *parsers.KV) float64 {
+	v, _ := p.Get("pcpu")
+	f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+	if err != nil {
+		return 0
+	}
+	return f
+}
+
 // collectProcessInfoJSON collect_process_info 主体。
 // executable = args.split()[0]（空回退 comm）；僵尸判定 parts[2] 以 Z 开头。
 //
-// BusyBox 最小镜像降级（Alpine 实弹：-eo + --sort 组合必失败——total_count 曾恒 0
-// 而无 sort 的 allPs 反而成功）：psRes 失败 → `ps -o` 字段表降级（无 pcpu/pmem、
-// 无排序，输出顺序即 ps 序）；allPsRes 同败才同降。
+// 三级降级链（每级实弹各钉一处）：
+//  1. GNU 形 `ps -eo … --sort=-pcpu`——Linux/Alpine 主路（Alpine 实弹：-eo+--sort
+//     组合必失败，total_count 曾恒 0 而无 sort 的 allPs 反而成功）；
+//  2. BSD 形 `ps -Ao …`（同字段，pcpu/pmem 是 BSD 别名）——macOS 实弹：--sort 是
+//     GNU 专属 ⇒ 第一级必空；若直接落到 `ps -o`（无 -A）只列当前终端会话——
+//     金标准 r6 sec-miner total_count=5 的病根（askops get_processes 同族已修，
+//     本面 2026-12-15 补齐）。排序退化为 ps 默认序，由 Go 侧按 pcpu 稳定补排；
+//  3. BusyBox 最小形 `ps -o`（无 pcpu/pmem 字段、无排序）——allPsRes 同败才同降。
 func collectProcessInfoJSON(host, processName string, topN int) string {
 	name := ValidateStr(processName, 128)
 	n := ValidateInt(topN, 30, 1, 500)
@@ -516,8 +531,11 @@ func collectProcessInfoJSON(host, processName string, topN int) string {
 	allFields := []string{"pid", "ppid", "stat", "comm"}
 	allPsRes := runFn(host, []string{"ps", "-eo", strings.Join(allFields, ",")}, defaultTimeout)
 	if !resOK(psRes) {
-		fields = []string{"pid", "ppid", "user", "stat", "comm", "args"}
-		psRes = runFn(host, []string{"ps", "-o", strings.Join(fields, ",")}, defaultTimeout)
+		psRes = runFn(host, []string{"ps", "-Ao", strings.Join(fields, ",")}, defaultTimeout)
+		if !resOK(psRes) {
+			fields = []string{"pid", "ppid", "user", "stat", "comm", "args"}
+			psRes = runFn(host, []string{"ps", "-o", strings.Join(fields, ",")}, defaultTimeout)
+		}
 		if !resOK(allPsRes) {
 			allPsRes = runFn(host, []string{"ps", "-o", strings.Join(allFields, ",")}, defaultTimeout)
 		}
@@ -526,6 +544,20 @@ func collectProcessInfoJSON(host, processName string, topN int) string {
 	processes := []*parsers.KV{}
 	if resOK(psRes) {
 		processes = parsers.ParsePS(psRes.Stdout, fields)
+		// top_processes 按 CPU 降序（BSD 回退无 --sort=PID 序；GNU 自带序时本排
+		// 幂等）。pcpu 缺失/非数按 0，stable 保同值原序（BusyBox 无 pcpu 字段=全 0
+		// 不动序）。
+		slices.SortStableFunc(processes, func(a, b *parsers.KV) int {
+			pa, pb := kvPCPU(a), kvPCPU(b)
+			switch {
+			case pa > pb:
+				return -1
+			case pa < pb:
+				return 1
+			default:
+				return 0
+			}
+		})
 	}
 	filtered := processes
 	if name != "" {

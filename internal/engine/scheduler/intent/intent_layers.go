@@ -415,6 +415,117 @@ func (r *IntentRouter) ClassifyTail(ctx context.Context, input, lower string,
 	return Decision{Priority: "P5", Target: TargetSelf, Reason: "无匹配规则，按概念类自答", Source: "keyword", Trace: *trace}
 }
 
+// employeeExplicitOverride 显式产品名 + 故障症状时，一线员工优先于深诊分析专家。
+//
+// 背景（金标准 r4 复现）：LLM 面对「Nginx 502 / Redis 慢 / MySQL 慢查询」常选
+// *-analyst（desc 更像深诊），而期望是一线 *-employee。词表层其实已显式命中员工包
+// 的产品词（Nginx/Redis/MySQL…），但 LLM 所选 analyst 自身也被点名，explicitHitForSlug
+// 只保护「LLM 选中项不被他词翻案」，不会在两条显式命中之间选员工。
+//
+// 本规则是**窄口径**的显式点名平局裁决：
+//   - 仅当 LLM 选中 *-analyst；
+//   - 输入有故障/排障症状词（避免把架构/配置咨询从 analyst 抢走）；
+//   - 输入显式命中某 *-employee 的 route_keywords/symptoms（rune≥4，含症状短语）；
+//   - analyst 的 slug/关键词/描述里出现同一产品 token（cache-analyst 靠关键词含 redis 命中）。
+//
+// 命中即改派员工（Arbitrated 留痕），不改变 P0/硬规则/故障链统筹位的更早层序。
+func (r *IntentRouter) employeeExplicitOverride(lower string, en func(string) bool, llmSlug string) (string, string, bool) {
+	if !strings.HasSuffix(llmSlug, "-analyst") || !incidentCue(lower) {
+		return "", "", false
+	}
+	bestSlug, bestKw, bestLen := "", "", 0
+	for _, e := range r.table.Entries() {
+		if e.RoutePriority == "P0" || !strings.HasSuffix(e.Slug, "-employee") || !en(e.Slug) {
+			continue
+		}
+		// 症状短语也算显式产品信号（mysql 员工的 route_keywords 只有「MySQL DBA」，
+		// 但 symptoms 有「mysql慢查询」「连接池打满」）。
+		for _, kw := range append(append([]string{}, e.RouteKeywords...), e.Symptoms...) {
+			if utf8.RuneCountInString(kw) < 4 || !agents.KeywordHit(lower, kw) {
+				continue
+			}
+			if len([]rune(kw)) > bestLen {
+				bestSlug, bestKw, bestLen = e.Slug, kw, len([]rune(kw))
+			}
+		}
+	}
+	if bestSlug == "" {
+		// 产品 token 兜底（MySQL 主从延迟这类输入：员工词表只有「MySQL DBA」/症状短语，
+		// 不覆盖裸产品名；输入里出现 ASCII 产品名本身就是显式点名）。只认 ≥4 字符的
+		// 产品 token，跳过 sre/web/es 这类过短泛 token。
+		for _, e := range r.table.Entries() {
+			if e.RoutePriority == "P0" || !strings.HasSuffix(e.Slug, "-employee") || !en(e.Slug) {
+				continue
+			}
+			token := productToken(e.Slug)
+			if len([]rune(token)) < 4 || !strings.Contains(lower, token) {
+				continue
+			}
+			if len([]rune(token)) > bestLen {
+				bestSlug, bestKw, bestLen = e.Slug, token, len([]rune(token))
+			}
+		}
+	}
+	if bestSlug == "" {
+		return "", "", false
+	}
+	// 故障链统筹位优先：同句含链泛词（告警/挂了/宕机…）时链先接管，域专家由链内
+	// 环节承载——员工优先规则不得绕过这条既有的显式域词例外。
+	if r.faultChainSupremacy(lower, en, bestSlug) {
+		return "", "", false
+	}
+	token := productToken(bestSlug)
+	if token == "" || !r.entryMentions(llmSlug, token) {
+		return "", "", false
+	}
+	return bestSlug, bestKw, true
+}
+
+// incidentCue 故障/排障症状词（员工优先规则的窄闸）。
+func incidentCue(lower string) bool {
+	for _, w := range []string{"慢", "超时", "502", "504", "积压", "报错", "排查", "重启", "打满",
+		"挂了", "不可用", "延迟", "卡顿", "失败", "爆", "崩", "异常", "定位", "抖动", "丢包"} {
+		if strings.Contains(lower, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// productToken 员工 slug 的产品 token（imports/mysql-dba-employee → mysql）。
+func productToken(slug string) string {
+	if i := strings.LastIndex(slug, "/"); i >= 0 {
+		slug = slug[i+1:]
+	}
+	parts := strings.Split(strings.ToLower(slug), "-")
+	if len(parts) == 0 {
+		return ""
+	}
+	switch parts[0] {
+	case "es", "esx":
+		return "elasticsearch"
+	default:
+		return parts[0]
+	}
+}
+
+// entryMentions analyst 条目是否属于同一产品家族（slug/关键词/描述任一含 token）。
+func (r *IntentRouter) entryMentions(slug, token string) bool {
+	e, ok := r.table.BySlug(slug)
+	if !ok {
+		return false
+	}
+	if strings.Contains(strings.ToLower(e.Slug), token) {
+		return true
+	}
+	for _, kw := range append(append([]string{}, e.RouteKeywords...), e.Symptoms...) {
+		if strings.Contains(strings.ToLower(kw), token) {
+			return true
+		}
+	}
+	return strings.Contains(strings.ToLower(e.RouteDesc), token)
+}
+
 // closeLLMWin LLM 胜出后的统一收尾：记录 LLM 节点、收集被抢跑词表命中留痕，并做
 // 「严格更高优先级词表翻案」仲裁。arbitrated=false 时 LLM 节点为唯一 winner（d 零值，
 // 调用方按原样返回 LLM 决策）；true 时 LLM 节点翻为被抢跑（winner=false），词表胜出
@@ -426,6 +537,22 @@ func (r *IntentRouter) closeLLMWin(lower string, en func(string) bool, trace *[]
 	winner := "LLM"
 	if layer != "llm" {
 		winner = "决策面"
+	}
+	// 员工优先平局裁决：LLM 选中深诊 analyst，但输入显式点名了同产品的一线员工且带
+	// 故障症状——改派员工。放在所有词表仲裁之前：这是「两条显式命中之间」的选择，
+	// 不是优先级比较；P0/硬规则/故障链统筹位已在更早层序处理。
+	if emp, kw, ok := r.employeeExplicitOverride(lower, en, slug); ok {
+		empPrio := "P6"
+		if e, ok2 := r.table.BySlug(emp); ok2 {
+			empPrio = e.RoutePriority
+		}
+		*trace = append(*trace, TraceNode{Layer: "keyword", Label: "员工优先「" + kw + "」→ " + emp,
+			Hit: true, Winner: true, Target: emp,
+			Detail: "显式产品名+故障症状：一线员工优先于深诊分析专家（" + winner + " 选了 " + slug + "）"})
+		return Decision{Priority: empPrio, Target: emp, WantPlan: kwSlots.PlanTrue(), Slots: kwSlots,
+			Arbitrated: true,
+			Reason:     fmt.Sprintf("员工优先：输入显式点名「%s」且带故障症状，LLM 选中的深诊专家 %s 同产品——改派一线员工 %s", kw, slug, emp),
+			Source:     "keyword", Trace: *trace}, true
 	}
 	sups := r.suppressedKeywordHits(lower, en)
 	// 域词短路一致性（P0 配套）：LLM 命中的条目被输入显式点名（route_keyword **任一**

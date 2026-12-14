@@ -5,10 +5,11 @@
 
 所有上机操作前先判定目标平台与部署形态，再按对应族口径采集、生成命令与判读基线。本节为参考事实，与主 prompt 的行为铁律共同生效。
 
-## 支持平台（识别以 /etc/os-release 为准）
+## 支持平台（Linux 以 /etc/os-release 识别；macOS 先看 uname -s）
 
-| 平台 | os-release 识别 | 包管理 | 防火墙 | 安全模块 | 备注 |
+| 平台 | 识别 | 包管理 | 防火墙 | 安全模块 | 备注 |
 |---|---|---|---|---|---|
+| macOS (Darwin) | `uname -s`=Darwin；无 /etc/os-release | brew | pf（`pfctl`） | SIP（`csrutil status`） | 服务 launchd；日志 `log show`；无 OOM killer |
 | Ubuntu 18.04+ | `ID=ubuntu`（ID_LIKE=debian） | apt / dpkg | ufw（兜底 nftables/iptables） | AppArmor（`aa-status`） | 认证日志 /var/log/auth.log |
 | CentOS 7 | `ID="centos"` | yum | firewalld | SELinux（`getenforce`） | 认证日志 /var/log/secure |
 | CentOS 8+/Stream | `ID="centos"` | dnf（yum 别名） | firewalld | SELinux | 同上 |
@@ -18,9 +19,25 @@
 
 ## 平台判定步骤（上机第一步）
 
-1. 优先采用 `get_system_inventory` 返回的结构化 `platform` 字段（distro_id/pretty_name/version/variant/family，family ∈ rpm|debian|unknown）；无该字段时再 `cat /etc/os-release` 自查，辅助 `uname -r`，麒麟可加 `nkvers`。
-2. 未命中上表时按 ID_LIKE / platform.family 分族兜底（debian→apt；rhel/fedora/suse→yum/dnf），并在报告中标注「未验证平台，按族口径处理」。
-3. 报告中记录「目标平台：<PRETTY_NAME>」（symptom 首句或 evidence 均可），后续判读与建议都以此为口径。
+1. 先 `uname -s`：Darwin 直接按下方「macOS 口径」执行，**不要**读 /etc/os-release、不要试 journalctl/systemctl。
+2. Linux 优先采用 `get_system_inventory` 返回的结构化 `platform` 字段（distro_id/pretty_name/version/variant/family，family ∈ rpm|debian|unknown）；无该字段时再 `cat /etc/os-release` 自查，辅助 `uname -r`，麒麟可加 `nkvers`。
+3. 未命中上表时按 ID_LIKE / platform.family 分族兜底（debian→apt；rhel/fedora/suse→yum/dnf），并在报告中标注「未验证平台，按族口径处理」。
+4. 报告中记录「目标平台：<PRETTY_NAME / macOS 版本>」（symptom 首句或 evidence 均可），后续判读与建议都以此为口径。
+
+## macOS（Darwin）口径
+
+macOS 不是 systemd 主机；套 Linux 命令会得到「采集不到」的假结论。先 `uname -s`，Darwin 按下列口径：
+
+- 服务/日志：`launchctl list`、`launchctl print system/<label>`；`log show --last 2h --predicate 'process == "<name>"'`（24h 全量扫描常跑数分钟并拖 IO，按 2h 窗分段）；优先 grep `/var/log/com.apple.xpc.launchd/launchd.log*`、`/var/log/system.log`、`~/Library/Logs`、`/Library/Logs`
+- 资源：`vm_stat`、`sysctl vm.swapusage`、`top -l 1`、`ps -Ao pid,ppid,pcpu,pmem,rss,comm`、`lsof -nP -iTCP -sTCP:LISTEN`、`df -h`、`diskutil list/info`
+- 判读：无 OOM killer / 无 iowait（用 pagein/pageout+swap 等价判读）；`exit(78)`/`EX_CONFIG`/`KeepAlive` 循环=「反复 restart」主证据；`dmesg`/`fs_usage` 被 SIP 限制时标「受限」，不推断无异常。
+
+## 命令生成口径
+
+- 包操作按平台族选工具：debian 系勿给 yum/dnf，rpm 系勿给 apt/dpkg；macOS 用 brew。
+- 防火墙：rpm 系用 firewall-cmd；Ubuntu 优先 ufw；macOS 用 pfctl；均不可用时给 nftables/iptables 并注明前提。
+- 服务与日志：Linux 用 systemctl/journalctl；macOS 用 launchctl/log show（见上表），**禁止**在 macOS 目标上生成 journalctl/systemctl 命令。
+- 目标平台未知且无法采集时：声明假设（「假设为 RPM 系」）或给两族命令，**禁止混用**。
 
 ## 部署形态分诊（与平台判定同为上机第一步）
 

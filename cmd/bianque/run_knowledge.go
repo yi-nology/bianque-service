@@ -188,8 +188,42 @@ func setupKnowledgeBackend(cfg *conf.Config, log logx.Logger,
 	// 团队作用域包装（批次二百三十九）叠在去重层内：先按会话团队过滤再组内去重，
 	// 防止被过滤掉位的团队语料挤占 topK（两层均超采样补偿）。
 	// 包作用域包装（批 680）再叠在团队层内：先按用户被禁用的包过滤，再团队、再去重。
+	//
+	// 标题召回兜底（2026-12-13）叠在最外层：基础结果按真实 topK 收敛后，用标题/
+	// 小标题词面补回 1–2 条真实正文（rag.Local 不索引标题行，标题查询命中率实测
+	// 仅 ~21%）。最外层补回绕过了作用域包装，故 allow 复用同两条判据（团队目录 +
+	// 用户禁包）——口径与 teamScope/packScope 严格同源。
 	if p.KB != nil {
-		p.KB = &groupDedupKB{inner: &packScopeKB{inner: &teamScopeKB{inner: p.KB, teamOf: sessionTeam}}, kbDir: cfg.Knowledge.Dir}
+		allow := func(ctx context.Context, rel string) bool {
+			if meta := mcpclient.RequestMetaFromCtx(ctx); meta != nil {
+				if sid, _ := meta[mcpclient.MetaSessionID].(string); sid != "" {
+					team := sessionTeam(ctx, sid)
+					if slug := kbgroup.TeamSlugOf(rel); slug != "" && slug != team {
+						return false
+					}
+				}
+			}
+			if sc := agents.AssetScopeFrom(ctx); sc != nil && len(sc.Packs) > 0 {
+				if pack := packknowledge.PackOfDoc(rel); pack != "" && sc.Packs[pack] {
+					return false
+				}
+			}
+			return true
+		}
+		p.KB = newTitleRecallKB(
+			&groupDedupKB{inner: &packScopeKB{inner: &teamScopeKB{inner: p.KB, teamOf: sessionTeam}}, kbDir: cfg.Knowledge.Dir},
+			cfg.Knowledge.Dir,
+			allow,
+		)
+		// 飞轮/增量索引后标题索引失效，下次检索惰性重建（MarkDirty 仅原子置空）。
+		if tr, ok := p.KB.(*titleRecallKB); ok {
+			prevRescan := p.Rescan
+			p.Rescan = func() { prevRescan(); tr.MarkDirty() }
+			if p.IndexFiles != nil {
+				prevIndex := p.IndexFiles
+				p.IndexFiles = func(files []string) { prevIndex(files); tr.MarkDirty() }
+			}
+		}
 	}
 	return p
 }

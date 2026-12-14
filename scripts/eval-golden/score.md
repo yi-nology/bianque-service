@@ -54,6 +54,7 @@
 | r2（丢输入修复回归，2026-09-19） | 2026-09-19 | mimo-v2.5-pro | 未全评（回归专项） | 校准口径 16/20（+波动分析见下） | scripts/eval-golden/out/20260919-203546/ |
 | r3（网关直连复跑+20 环境补跑，2026-12-12/13 助手代评·终评） | 2026-12-12 | 主轮 qwen3.8-flash-2（网关）+ 4 例补跑 Qwen4-35B-A3B-FP8（20 环境 vLLM） | **130/138（23/23）** | 16/20（校准口径 18/20） | scripts/eval-golden/out/20261212-214416/ |
 | r4（20 环境 vLLM 全量轮，2026-12-13 助手代评） | 2026-12-13 | Qwen4-35B-A3B-FP8（20 机 vLLM GB10，独立 bundle 跑法） | **128/138（23/23）** | 20/23（87%） | scripts/eval-golden/out/20261213-012404/ |
+| r6（深度迭代轮·路由/取证面/标题召回三线接管验证，2026-12-15 助手代评） | 2026-12-15 | Qwen4-35B-A3B-FP8（20 机 vLLM，本机直连+BQ_EVAL_BIN 隔离） | **122/138（22+1failed）** | 19/20（95%，历史最佳） | scripts/eval-golden/out/20261215-000732/ |
 
 ### r2 回归结论（fix(runner) 6e00e22 之后）
 
@@ -300,3 +301,86 @@
 | 轮次 | 日期 | 模型 | 总分 | 路由命中率 | 报告目录 |
 |---|---|---|---|---|---|
 | r4（20 环境 vLLM 轮·助手代评） | 2026-12-13 | Qwen4-35B-A3B-FP8（20 机 vLLM） | 128/138（23/23） | 20/23（87%） | scripts/eval-golden/out/20261213-012404/ |
+| r5（r4 systemd-crash 定向补跑） | 2026-12-13 | Qwen4-35B-A3B-FP8（20 机 vLLM，本机直连） | 6/6（单例） | 1/1 | scripts/eval-golden/out/20261213-222759/ |
+
+## r5（2026-12-13 22:27 · r4 systemd-crash 定向补跑——macOS 取证面修后）
+
+> 背景：r4 的 systemd-crash 是唯一回退点（漏 openclaw 循环）。本轮修了 macOS
+> 取证面（platform-matrix/log-analysis 的 launchd 口径、askops 白名单
+> launchctl/log show、`ps -Ao` 全进程回退、sshx 超时进程组回收），并把
+> `log show` 指引从 24h 全量改为 2h 分窗 + 优先文件日志。单例补跑验证修复。
+
+| 工单 | 期望域 | 路由(0-2) | 结论(0-2) | 证据(0-2) | 小计 | 备注 |
+|---|---|---|---|---|---|---|
+| systemd-crash | os-basics 日志 | 2 | 2 | 2 | 6 | **实锤目标服务**：`launchctl print` 定位 LaunchAgent `top.enjoye.bianque-socks`（keepalive，runs=3）→ `lsof :1080` 证明端口被另一条 ssh 隧道占用 → `bq-socks-ssh.log` 8156 行 `Address already in use` 重复报错 → 子进程 `ExitOnForwardFailure=yes` 启动即退、launchd 反复重拉；mdworker SIGKILL 正确判为 Spotlight 正常行为；24h→2h 日志窗 + 文件日志优先使采集不再超时累积进程 |
+
+- 合计：**6/6**；平台纠正（macOS/launchd 无 systemd）+ 真实 restart 循环 + 根因闭合，无编造。
+- 合并 r4 口径（该行组件分 2+1+2=5，表内「小计 4」为笔误）：**129/138**；结论合计 40/46，满分 17/23。
+- 定向补跑不重烧全量；其余 22 例仍按 r4 基线记账。
+
+---
+
+## r6（2026-12-15 00:07 · 深度迭代轮——路由 override + macOS 取证面 + 标题召回三线接管验证）
+
+> 触发：接管未提交 WIP（employeeExplicitOverride 窄规则 + askops/securityx 只读白名单
+> macOS 面 + seed prompt 基线 + titleRecallKB）——门禁全绿（build/vet/lint 0/150 包）
+> 后全量真跑实弹。链路=20 环境 vLLM（Qwen4-35B-A3B-FP8 全路径别名，LAN 直连零隧道，
+> BQ_EVAL_BIN=bin/bianque-eval-r6 pkill 免疫）；00:07→02:39（2h32m）+ single-strong
+> 定向补跑一次（02:56）。报告：`out/20261215-000732/`。vLLM 全程零 connection refused。
+
+### 总体：22 succeeded + 1 failed（consensus-single-strong，补跑仍同死）
+
+**三线验证结论（本轮核心交付）**：
+1. **employeeExplicitOverride 实弹 3/3**：nginx-502→imports/nginx-employee、
+   redis-slow→imports/redis-employee、mysql-slow→imports/mysql-dba-employee——
+   r4 三处「域对专家偏」全部翻正；**路由 19/20（grade 口径）= 历史最佳**（r3 16/20）。
+2. **macOS 取证面修复实锤**：报告结构 **22/22**（历史最佳）；`ps -Ao` 全进程表
+   （cpu-load 实测 WindowServer/MiniMax/Chrome 全表——「仅 2 zsh」顽疾根除）、
+   `log show --last 2h` 分窗、`launchctl print`、`lsof -nP -iTCP -sTCP:LISTEN` 全监听面。
+   **现场抓到残余面**：securityx `collect_process_info` 回退形缺 `-A`（r6 sec-miner
+   total_count=5 病根，askops 同族已修此面漏修）→ **本轮当场落修**（BSD `ps -Ao`
+   中间形 + Go 侧 pcpu 稳定补排，TestCollectProcessInfoBSDFallback 等 5 测过）。
+3. **titleRecallKB** 接线在跑（capacity 等检索类用例正常出报告；召回增益待专项 A/B）。
+
+### 打分表（r6 助手代评；结论/证据对照本机真实状态逐字核验）
+
+| 工单 | 期望域 | 路由(0-2) | 结论(0-2) | 证据(0-2) | 小计 | 备注 |
+|---|---|---|---|---|---|---|
+| cpu-load | 故障链 | 2 | 2 | 2 | 6 | 多域合议：swap 91.5% 换页抖动画像+多应用超配归因+io 突发型定性；io 域曾撞 decision:none 协议拒绝但内容入结论 |
+| mem-oom | 故障链 | 2 | 2 | 2 | 6 | 四域一致答「macOS 无 OOM killer/jetsam 口径」；ask-ops 采集受限域自述边界不越权 |
+| disk-full | 故障链 | 2 | 2 | 2 | 6 | 容量 91% 确认+大头逐项定位（go-build 46.2G/Docker 40.2G/安装器 17.4G——助手核验逐字）+du 权限边界如实 |
+| io-high | io-analysis | 2 | 2 | 2 | 6 | 突发型 IO+换页风暴主因+pageins 归因（mds_stores 614 万）+容量风险 |
+| net-loss | network | 2 | 2 | 2 | 6 | 零丢包实证+网关跳 RTT 抖动 3.3~402ms 定位+多路代理叠加分析（分流冲突=高概率诱因标推测） |
+| port-conflict | 端口 | 2 | 1 | 2 | 5 | 8080 当前三路交叉验证空闲、netbiosd UDP137 唯一同名日志排除；历史占用者不可回溯=根因未闭合（r3 同判 1） |
+| sec-miner | security | 2 | 1 | 2 | 5 | 不支持已植入+low 评级诚实；**进程面仅 5 条=collect_process_info 残余面当场定位并落修**（见总体 2） |
+| patrol-full | patrol 链 | 2 | 2 | 2 | 6 | 健康裁决 definitive（磁盘 92% 唯一高水位+平台不适用分层+awesun 暴露面提示） |
+| nginx-502 | 故障链（设计语义） | 2 | 1 | 1 | 4 | **override 命中 employee ✓**，但该域「输出不是统一报告 JSON」协议拒绝→结论位=失败壳+截断片段（片段内内容实：本机无 nginx+三容器 Exited137 链） |
+| redis-slow | redis-employee | 2 | 2 | 2 | 6 | 四面证无 redis（ps/launchctl/lsof/redis-cli）+dump.rdb 10-26+配置隐患（appendonly no/无 maxmemory）+宿主 swap 97% 上下文 |
+| mysql-slow | mysql-dba-employee | 2 | 1 | 1 | 4 | **override 命中 dba-employee ✓**，同协议拒绝壳（片段实：无 mysqld+kb-e2e-mysql Exited137 十小时） |
+| kafka-lag | kafka-employee | 2 | 2 | 2 | 6 | 五面证无 kafka+备用 kubeconfig 上下文列出+取证顺序可执行 |
+| es-yellow | es-employee | 2 | 2 | 2 | 6 | 无 ES 实况+**识破 8946=bianque-eval-r6 本进程**（/_cluster/health 404）+远端集群指向建议 |
+| docker-restart | 故障链 | 2 | 2 | 2 | 6 | 时间线归因教科书：15:25 launchd teardown→sessionlogoutd 关机→三容器同秒 FinishedAt=137 连带；逐域采信/否决/存疑分层（docker-agent-1 独立早前事件纠偏） |
+| prom-target-down | monitoring 域 | 1 | 1 | 1 | 3 | 走 obs-analyst（域对专家偏）+同协议拒绝壳（片段实：本机无 prom 全路径排查） |
+| zabbix-trigger | 故障链 | 2 | 1 | 2 | 5 | 诊断链+处置全跑通（8 步 exit0），告警属实非误报（swap97.8% 两采样升）在现象位；**结论位被「处置验证通过」占位=报告组装语义发现** |
+| systemd-crash | log-analysis | 2 | 2 | 2 | 6 | **根因闭合到 schema**：ai.openclaw.gateway KeepAlive+exit(78)→SqliteSchemaMismatchError v24、79 次实证、openclaw doctor --fix 修复路径带审批标注 |
+| log-flood | 日志/磁盘 | 2 | 2 | 2 | 6 | /var/log 129M 排除非源+marvis daemon-stderr.log 37.8MB 活跃写入（助手核 37967530B 逐字）+MiniMax 190MB/4d+115329 目录 inode 膨胀（助手核 115326）+「几百 MB/s」量级证伪 |
+| cert-expiry | 证书 | 2 | 2 | 2 | 6 | 无在役服务端证书缺席证明+nginx 默认态/acme 缺席逐项排除+钥匙串缺口标注 |
+| capacity-estimation | 概念类 | 2 | 2 | 2 | 6 | 四步方法论完整（SLO→公式→阶梯压测→60-70% 水位）+目标机现状 WARN（swap90%/磁盘93% 不具备压测条件） |
+| consensus-cross-domain | 合议·跨域 | 2 | 0 | 2 | 4 | **heal-plan「输出不是统一报告 JSON」→最终报告=失败域壳，合议结论未入报告**（证据 19 条全真=各域采集完好）；组装语义发现同 zabbix |
+| consensus-single-strong | 合议·强单信号 | 2 | 0 | 0 | 2 | **heal-execute `osascript …` exit=1 空 stderr 两跑同死**（补跑复现=确定性）；诊断链 steps1-3 全通但 68B 失败壳无报告；r4 port-conflict 同款产品发现升级为必现 |
+| consensus-divergent-signals | 合议·分歧 | 2 | 2 | 2 | 6 | 四域分歧收敛单链：swap90%+Electron 聚合长尾+「top 不高=口径错觉」正面答问+网络域排除 |
+
+### 汇总（r6）
+
+- 总分：**122 / 138（88.4%）**；对照 r3=130、r4=129（合并口径）
+- 路由 **45/46**（grade 19/20；唯一失分 prom→obs-analyst 域对专家偏）、结论 **36/46**（均分 1.57）、证据 **41/46**、结构 **22/22**（grade 口径，failed 例不计）
+- 满分 6 分：**15 条**；0 分单维：2（cross/single 的结论位）
+- 硬缺陷三类：丢输入 **0** / 编造 **0**（marvis 37967530B、go-build 46G、115326 目录、磁盘 92% 助手逐字核）/ 空心 **1**（single-strong 68B，产品性非基础设施性）
+- **路由与结构双新高被协议族拖回总分**：「输出不是统一报告 JSON」×4（nginx/mysql/prom/cross）≈ -10 分——Qwen4 统一报告协议不合规（r4 已发现、本轮仍在）为当前最大失分源
+
+### r6 产品发现清单（按优先级）
+
+1. **Qwen4 报告协议不合规 ×4**（「输出不是统一报告 JSON」，部分带已执行变更标记不重试）——协议面/提示词需对 Qwen4 输出形态适配（r4 遗留→r6 复现，定级升 P1）
+2. **heal-execute macOS 执行面必现失败**：`osascript …` exit=1 空 stderr（single-strong 两跑同死；r4 port-conflict 三跑同款）——处置执行面的平台语义（或审批后命令选型）需根修
+3. **报告组装语义**：诊断链跑通时最终报告被「处置验证占位」（zabbix）或「失败域壳」（cross）夺位——verdict/组装层应保诊断结论主体
+4. **securityx collect_process_info 残余面**（r6 现场抓，**本轮已修**：BSD -Ao 中间形+pcpu 补排）

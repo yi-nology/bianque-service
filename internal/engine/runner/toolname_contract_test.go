@@ -73,3 +73,31 @@ func TestToolIsRaw按server精确比较(t *testing.T) {
 		}
 	}
 }
+
+// r6 实弹根修：readonlyTools 双形态键（暴露名+裸名）——模型经别名调裸名占绝对多数
+// （r6 Qwen4 实弹 381/386 次），只登记暴露名会让 stepToolsetMutating 与
+// sideEffectObserver 双双失配。
+func TestMarkReadonlyTool双形态键(t *testing.T) {
+	m := map[string]bool{}
+	markReadonlyTool(m, "ask-ops.run_readonly_commands")
+	if !m["ask-ops.run_readonly_commands"] || !m["run_readonly_commands"] {
+		t.Fatalf("双形态键应同时登记: %v", m)
+	}
+	markReadonlyTool(m, "run_analyzers")
+	if !m["run_analyzers"] {
+		t.Fatalf("裸名输入应原键登记: %v", m)
+	}
+	markReadonlyTool(nil, "x")
+	markReadonlyTool(m, "")
+}
+
+func TestStepToolsetMutating只读表双形态命中(t *testing.T) {
+	ro := map[string]bool{}
+	markReadonlyTool(ro, "ask-ops.run_readonly_commands")
+	if stepToolsetMutating([]tool.BaseTool{exposedNameTool{infoName: "ask-ops.run_readonly_commands"}}, ro) {
+		t.Fatal("暴露名只读工具应经双形态表豁免")
+	}
+	if stepToolsetMutating([]tool.BaseTool{exposedNameTool{infoName: "run_readonly_commands"}}, ro) {
+		t.Fatal("裸名只读工具应经双形态表豁免")
+	}
+}

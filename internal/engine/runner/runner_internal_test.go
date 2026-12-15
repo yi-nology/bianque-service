@@ -300,3 +300,29 @@ func (f roFixedName) Info(_ context.Context) (*schema.ToolInfo, error) {
 func (f roFixedName) InvokableRun(_ context.Context, _ string, _ ...tool.Option) (string, error) {
 	return "", nil
 }
+
+// r6 实弹根修：readonlyTools 按双形态建键后，模型经别名用裸名/暴露名调只读工具
+// 都不再被动词启发式误判变更类（此前裸名查表 MISS ⇒ tracker 置位 ⇒ 协议重试被拒）。
+func TestSideEffectObserverReadonlyExemptDualForm(t *testing.T) {
+	var tracker agentrun.SideEffectTracker
+	readonly := map[string]bool{}
+	markReadonlyTool(readonly, "ask-ops.run_readonly_commands")
+	var forwarded []string
+	obs := sideEffectObserver(&tracker, func(ev agentrun.Event) {
+		if ev.Type == agentrun.EventToolCall {
+			forwarded = append(forwarded, ev.Tool)
+		}
+	}, readonly)
+	obs(agentrun.Event{Type: agentrun.EventToolCall, Tool: "run_readonly_commands"})
+	obs(agentrun.Event{Type: agentrun.EventToolCall, Tool: "ask-ops.run_readonly_commands"})
+	if tracker.Called() {
+		t.Fatal("裸名/暴露名只读调用都不应计为变更类")
+	}
+	if len(forwarded) != 2 {
+		t.Fatalf("事件应全量透传 2 条，实际 %d", len(forwarded))
+	}
+	obs(agentrun.Event{Type: agentrun.EventToolCall, Tool: "run_approved_command"})
+	if !tracker.Called() {
+		t.Fatal("run_approved_command 应计为变更类")
+	}
+}

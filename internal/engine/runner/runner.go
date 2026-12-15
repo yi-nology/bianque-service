@@ -820,7 +820,7 @@ func sideEffectObserver(tracker *agentrun.SideEffectTracker, onEvent func(agentr
 	readonlyTools map[string]bool) func(agentrun.Event) {
 	inner := tracker.Wrap(onEvent)
 	return func(ev agentrun.Event) {
-		if ev.Type == agentrun.EventToolCall && readonlyTools[ev.Tool] {
+		if ev.Type == agentrun.EventToolCall && readonlyLookup(readonlyTools, ev.Tool) {
 			if onEvent != nil {
 				onEvent(ev)
 			}
@@ -828,6 +828,21 @@ func sideEffectObserver(tracker *agentrun.SideEffectTracker, onEvent func(agentr
 		}
 		inner(ev)
 	}
+}
+
+// readonlyLookup 只读白名单查表（键形态归一）：表内按双形态建键（见
+// markReadonlyTool），此处再按裸名兜一层——调用方送来的可能是暴露名
+// （ask-ops.run_readonly_commands）也可能是裸名（run_readonly_commands，
+// r6 Qwen4 实弹经别名调用占绝对多数）。
+func readonlyLookup(readonlyTools map[string]bool, name string) bool {
+	if len(readonlyTools) == 0 || name == "" {
+		return false
+	}
+	if readonlyTools[name] {
+		return true
+	}
+	raw := mcpclient.RawToolName(name)
+	return raw != "" && raw != name && readonlyTools[raw]
 }
 
 // isToolCallingModel loop 路径的模型绑定面要求判定（见双路回落条件第四支）。
@@ -871,7 +886,7 @@ func stepToolsetMutating(tools []tool.BaseTool, readonlyTools map[string]bool) b
 		if name == "" {
 			continue
 		}
-		if agentrun.IsMutatingTool(name) && !schedulerReadonlyTools[name] && !readonlyTools[name] {
+		if agentrun.IsMutatingTool(name) && !schedulerReadonlyTools[name] && !readonlyLookup(readonlyTools, name) {
 			return true
 		}
 	}
@@ -984,7 +999,13 @@ func budgetAnnotated(def *agents.AgentDef, err error) error {
 // IsMutatingTool + MutatingVerbs（可扩展）+ SideEffectTracker，bianque 直接消费。
 
 func (r *Runner) parseAndValidate(def *agents.AgentDef, out string, onWarn func([]string)) (*protocol.Report, error) {
-	report, err := protocol.ParseReport(out)
+	// 形态宽容归一（r6 实弹根修）：Qwen4 的 evidence 字符串数组/双 JSON 顶对象/
+	// decision:"none" 三类形态先归到协议合法形，再走内核严格解析与校验——不合法
+	// 形态仍照常拒收（ErrNotReport/Validate critical），只收敛「模型想给但写法偏离」。
+	out = normalizeLLMReportShapes(out)
+	// ParseLLMReport：模型输出入口（剥离 followups/meta/profile 等引擎侧字段——
+	// ParseReport 是落库往返入口，不该用于 LLM 输出，内核 engine_fields 约定）。
+	report, err := protocol.ParseLLMReport(out)
 	if err != nil {
 		return nil, err
 	}

@@ -289,7 +289,7 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 				name := toolName(mt)
 				h := hintsFor(hints, name)
 				if h.ReadOnly {
-					readonlyTools[name] = true
+					markReadonlyTool(readonlyTools, name)
 				}
 				st[i] = r.wrapMCPTool(req, srv, name, h.ConcurrentSafe(), h.ReadOnly, canReadSpill, it)
 			}
@@ -675,4 +675,27 @@ func (r *Runner) toolAliasesFor(ctx context.Context, def *agents.AgentDef, req R
 		return nil
 	}
 	return out
+}
+
+// markReadonlyTool 只读工具白名单登记：双形态键（暴露名 ask-ops.run_readonly_commands
+// + 裸名 run_readonly_commands）。
+//
+// 两侧查表形态不同，必须都登记（r6 实弹根修）：
+//   - stepToolsetMutating 先 RawToolName(toolName(t)) 再查表 ⇒ 查裸名；
+//   - sideEffectObserver 直接查事件里的 ev.Tool——该字段来自模型 tool call 的
+//     call.Name，模型可经别名调裸名（r6 Qwen4 实弹 381/386 次裸名），也可调暴露名
+//     ⇒ 两种形态都要命中。
+//
+// 此前只登记暴露名：裸名调用在 observer 查表 MISS ⇒ run_readonly_commands 被动词
+// 启发式误判变更类 ⇒ tracker 置位 ⇒ 协议重试被守卫拒绝（「已执行变更类工具」）——
+// r6 五份协议违规里的四份因此丧失自纠机会；同源地 stepToolsetMutating 也算不出
+// 「纯只读工具集」，loopReconcile 缝不会装配。
+func markReadonlyTool(readonlyTools map[string]bool, exposed string) {
+	if readonlyTools == nil || exposed == "" {
+		return
+	}
+	readonlyTools[exposed] = true
+	if raw := mcpclient.RawToolName(exposed); raw != "" && raw != exposed {
+		readonlyTools[raw] = true
+	}
 }

@@ -118,7 +118,15 @@ func (f *Finalizer) FinalizeTaskError(ctx context.Context, db *gorm.DB, sess *mo
 	// 仍 running，正是本臂直用 ctx 所致）。成功/超时/取消三臂均已同款脱钩。
 	dctx, dcancel := contract.DetachedFinalizeCtx()
 	defer dcancel()
-	_ = repo.SetSessionFinal(dctx, db, sess.SessionID, "## 会话失败\n\n"+failMsg, nil)
+	// 诊断留存（r6 实弹：执行失败把整轮终报覆成 40 字节「## 会话失败」壳，诊断/
+	// 方案产出全丢）：失败终态与「## 会话失败」前缀照旧，但环节表里有成功产出的
+	// 顶层报告时，把其主体附在失败说明之后并双写 JSON（置信度降 low + 失败原因入
+	// 结论/待跟进/证据）——不掩败，也不抹掉已跑完的诊断结论。
+	failMD, failJSON := failedDiagnosisFallback(dctx, db, sess.SessionID, failMsg)
+	if failMD == "" {
+		failMD = "## 会话失败\n\n" + failMsg
+	}
+	_ = repo.SetSessionFinal(dctx, db, sess.SessionID, failMD, failJSON)
 	// P1-2 失败路径排队语义收口：RetryQueuedOnFailure 开启且预算未尽时自动以排队
 	// 输入重开一轮；缺省关=保守取向，排队明示结算（queue_abandoned 事件）不悬挂。
 	if f.Deps().RetryQueuedOnFailure {
@@ -498,4 +506,66 @@ func (f *Finalizer) FinalizeTimedOut(ctx context.Context, db *gorm.DB, sess *mod
 	f.Queue().AbandonQueue(ctx, db, sess, repo.InputReasonSessionFailed)
 	f.flushFinalizeOutbox(ctx, db)
 	return model.SessionTimedOut, nil
+}
+
+// failedDiagnosisFallback 失败终态的诊断报告留存（r6 实弹根修）：会话因执行/流程
+// 失败落 failed 时，此前的终报是「## 会话失败\n\n<err>」纯壳——诊断链已产出的
+// 结论与证据全部被抹掉（r6 single-strong 实弹：heal-execute macOS osascript
+// 失败，最终报告 40 字节，诊断/方案报告完整躺在环节表里没人看）。
+//
+// 取数：环节表按 seq 序，在**成功**的 depth==1 readonly 顶层报告里取信息量最大
+// 的一份（结论+证据总长最大——诊断聚合报告 vs 变更管控评估报告，后者体量小）；
+// 找不到则不生成（单步直派失败等场景保持旧文案零变化）。失败事实放进：
+// 置信度降 low、结论尾注「【会话失败】」、needs_followup、证据末条，并双写
+// final_report_json。
+func failedDiagnosisFallback(ctx context.Context, db *gorm.DB, sessionID, failMsg string) (string, *string) {
+	steps, err := repo.ListStepsBySession(ctx, db, sessionID)
+	if err != nil || len(steps) == 0 {
+		return "", nil
+	}
+	var best *model.CaseStep
+	var bestRep protocol.Report
+	bestScore := 0
+	for i := range steps {
+		st := &steps[i]
+		if st.Status != contract.StepSucceeded || len(st.ReportJSON) == 0 ||
+			st.Depth != 1 || st.StepType != "readonly" {
+			continue
+		}
+		var rep protocol.Report
+		if jerr := json.Unmarshal(st.ReportJSON, &rep); jerr != nil {
+			continue
+		}
+		if strings.TrimSpace(rep.Conclusion) == "" && len(rep.Evidence) == 0 {
+			continue
+		}
+		score := len([]rune(rep.Conclusion)) + len(rep.Evidence)*50
+		if best == nil || score >= bestScore {
+			best, bestRep, bestScore = st, rep, score
+		}
+	}
+	if best == nil {
+		return "", nil
+	}
+	note := strings.TrimSpace(failMsg)
+	bestRep.Confidence = protocol.ConfidenceLow
+	if note != "" {
+		if !strings.Contains(bestRep.Conclusion, note) {
+			bestRep.Conclusion = strings.TrimSpace(bestRep.Conclusion + "；【会话失败】" + note)
+		}
+		bestRep.NeedsFollowup = append(bestRep.NeedsFollowup,
+			"本轮会话失败（"+note+"）——诊断结论如上，处置未完成，需人工复核后重新发起")
+		bestRep.Evidence = append(bestRep.Evidence, protocol.Evidence{
+			Tool:           "finalize",
+			Snippet:        textutil.TruncEllipsis("会话失败："+note, 200),
+			Interpretation: "失败原因（终态留存，不掩盖失败）",
+		})
+	}
+	md := "## 会话失败\n\n" + failMsg + "\n\n---\n\n" + protocol.Render(&bestRep)
+	var js *string
+	if raw, jerr := json.Marshal(&bestRep); jerr == nil {
+		s := string(raw)
+		js = &s
+	}
+	return md, js
 }

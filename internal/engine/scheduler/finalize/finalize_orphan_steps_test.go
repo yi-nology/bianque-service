@@ -15,6 +15,7 @@ package finalize
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -151,5 +152,66 @@ func TestFinalizeCancelledSettlesOrphanStepsEvenWhenRaced(t *testing.T) {
 	}
 	if fresh.Status != model.SessionCancelled {
 		t.Fatalf("库内终态应为 cancelled，实际 %q", fresh.Status)
+	}
+}
+
+// TestFailedDiagnosisFallbackKeepsTopReport 失败终态留存顶层诊断报告（r6 single-strong
+// 实弹根修）：执行失败不再把终报抹成 40 字节壳；取信息量最大的 depth=1 readonly
+// 成功报告（诊断聚合 > 变更管控评估），前缀/置信度/JSON 双写口径钉死。
+func TestFailedDiagnosisFallbackKeepsTopReport(t *testing.T) {
+	db, _ := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
+	sqlDB, _ := db.DB()
+	sqlDB.SetMaxOpenConns(1)
+	if err := db.AutoMigrate(&model.Session{}, &model.CaseStep{}); err != nil {
+		t.Fatal(err)
+	}
+	diag, _ := json.Marshal(&protocol.Report{
+		AgentName: "workflow/fault-diagnosis", Domain: "故障诊断", Confidence: protocol.ConfidenceMedium,
+		Conclusion: "无失控 CPU 进程（idle 80.87%）；真实问题为内存/swap 高水位（swap 88%）",
+		Evidence:   []protocol.Evidence{{Tool: "top", Snippet: "idle 80.87% swap 88%"}},
+	})
+	cc, _ := json.Marshal(&protocol.Report{
+		AgentName: "compliance/change-control", Domain: "合规", Confidence: protocol.ConfidenceHigh,
+		Conclusion: "方案风险低", Evidence: []protocol.Evidence{{Tool: "cc", Snippet: "risk low"}},
+	})
+	rows := []model.CaseStep{
+		{SessionID: "sess-f", CaseID: "c1", Seq: 1, AgentSlug: "workflow/fault-diagnosis",
+			StepType: "readonly", Depth: 1, Status: "succeeded", ReportJSON: diag},
+		{SessionID: "sess-f", CaseID: "c1", Seq: 8, AgentSlug: "compliance/change-control",
+			StepType: "readonly", Depth: 1, Status: "succeeded", ReportJSON: cc},
+		{SessionID: "sess-f", CaseID: "c1", Seq: 9, AgentSlug: "workflow/heal-execute",
+			StepType: "execute", Depth: 2, Status: "failed", Error: "第 6 步执行失败: exit=1 stdout=用户已取消 (-128)"},
+	}
+	for i := range rows {
+		if err := db.Create(&rows[i]).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	md, js := failedDiagnosisFallback(context.Background(), db, "sess-f", "执行失败: 第 6 步执行失败: exit=1 stdout=用户已取消 (-128)")
+	if !strings.HasPrefix(md, "## 会话失败\n\n") {
+		t.Fatalf("失败终报应保留会话失败前缀: %q", md[:60])
+	}
+	if !strings.Contains(md, "无失控 CPU 进程") {
+		t.Fatalf("应保留诊断结论主体（信息量最大的顶层报告）: %q", md[:200])
+	}
+	if strings.Contains(md, "方案风险低") {
+		t.Fatalf("不应取变更管控评估报告: %q", md[:200])
+	}
+	if js == nil {
+		t.Fatal("应双写 final_report_json")
+	}
+	var got protocol.Report
+	if err := json.Unmarshal([]byte(*js), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Confidence != protocol.ConfidenceLow {
+		t.Fatalf("失败留存置信度应降 low，得 %q", got.Confidence)
+	}
+	if !strings.Contains(got.Conclusion, "【会话失败】") || len(got.Evidence) != 2 {
+		t.Fatalf("失败原因应入结论与证据: conclusion=%q evidence=%d", got.Conclusion, len(got.Evidence))
+	}
+	// 没有可用顶层报告 → 旧文案零变化。
+	if md2, js2 := failedDiagnosisFallback(context.Background(), db, "sess-none", "boom"); md2 != "" || js2 != nil {
+		t.Fatalf("无环节报告应返回空（保持旧壳）: %q", md2)
 	}
 }

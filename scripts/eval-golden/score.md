@@ -55,6 +55,7 @@
 | r3（网关直连复跑+20 环境补跑，2026-12-12/13 助手代评·终评） | 2026-12-12 | 主轮 qwen3.8-flash-2（网关）+ 4 例补跑 Qwen4-35B-A3B-FP8（20 环境 vLLM） | **130/138（23/23）** | 16/20（校准口径 18/20） | scripts/eval-golden/out/20261212-214416/ |
 | r4（20 环境 vLLM 全量轮，2026-12-13 助手代评） | 2026-12-13 | Qwen4-35B-A3B-FP8（20 机 vLLM GB10，独立 bundle 跑法） | **128/138（23/23）** | 20/23（87%） | scripts/eval-golden/out/20261213-012404/ |
 | r6（深度迭代轮·路由/取证面/标题召回三线接管验证，2026-12-15 助手代评） | 2026-12-15 | Qwen4-35B-A3B-FP8（20 机 vLLM，本机直连+BQ_EVAL_BIN 隔离） | **122/138（22+1failed）** | 19/20（95%，历史最佳） | scripts/eval-golden/out/20261215-000732/ |
+| r7（深度优化迭代轮·r6 协议/组装/失败留存根修验证，2026-12-15 助手代评） | 2026-12-15 | Qwen4-35B-A3B-FP8（20 机 vLLM，BQ_EVAL_BIN 隔离+8957） | **134/138（22+1failed）** | 20/20（100%，历史最佳） | scripts/eval-golden/out/20261215-1545-r7t/ |
 
 ### r2 回归结论（fix(runner) 6e00e22 之后）
 
@@ -384,3 +385,64 @@
 2. **heal-execute macOS 执行面必现失败**：`osascript …` exit=1 空 stderr（single-strong 两跑同死；r4 port-conflict 三跑同款）——处置执行面的平台语义（或审批后命令选型）需根修
 3. **报告组装语义**：诊断链跑通时最终报告被「处置验证占位」（zabbix）或「失败域壳」（cross）夺位——verdict/组装层应保诊断结论主体
 4. **securityx collect_process_info 残余面**（r6 现场抓，**本轮已修**：BSD -Ao 中间形+pcpu 补排）
+
+---
+
+## r7（2026-12-15 15:36 · 深度优化迭代轮——r6 四条产品发现根修验证）
+
+> 触发：r6 后按「深度优化现有代码 + 进一步优化迭代」落修四类根因并实弹验证：
+> ① `report_shape.go` 宿主侧报告形态宽容归一（evidence 字符串数组→对象数组 / 双顶对象取末个 / decision none 同义删字段）+ `ParseLLMReport` 入口 + defensePrompt 收口；
+> ② `readonlyTools` 双形态键（暴露名+裸名）——修复裸名调用在 sideEffectObserver/stepToolsetMutating 查表 MISS 导致 tracker 误置位、协议重试被拒；
+> ③ `FinalizeWithPlan` 结论位保留诊断主体（诊断结论在前 + 处置/验证结论在后）、`failedDiagnosisFallback` 失败终态留存顶层诊断报告（不再 40B 壳）；
+> ④ `realrun.errText` 空 stderr 回退 stdout。
+> 链路=20 环境 vLLM（Qwen4-35B-A3B-FP8 全路径别名，`BQ_EVAL_BIN=bin/bianque-eval-r7` 隔离 / 8957 端口）；
+> 15:36 定向 7 例 → 16:30 续跑剩余 16 例（`BQ_EVAL_OUT` 复用跳过已完成）→ 18:15 收口；
+> 18:22 重建 tools 二进制（含 securityx 修复）后补跑 sec-miner/patrol-full/cert-expiry。报告：`out/20261215-1545-r7t/`。
+
+### 总体：22 succeeded + 1 failed（port-conflict，heal-execute 第 1 步 exit=1）；路由 20/20、结构 23/23
+
+- **协议违规 0 例「输出不是统一报告 JSON」**（r6 ×4；6 份 r6 真样本全部转解析+校验通过单测钉死）——全 23 例结论/证据位完整
+- **r6 四条产品发现验证**
+  1. 协议族 → 0 违规；nginx-502 4→6、mysql-slow 4→6、prom-target-down 3→4、consensus-cross-domain 4→6、consensus-single-strong 2→6
+  2. 组装语义 → cross / single-strong / zabbix 终报结论=诊断主体（+ 处置/验证结论），r6「结论位被占位」消失
+  3. 失败终态 → port-conflict 执行失败但终报留存 13.8KB 诊断主体（`## 会话失败` 前缀 + final_report_json 双写 → 结构计 ✓）
+  4. securityx 进程面 → 重建 tools 二进制后 sec-miner `total_count=790` + TOP CPU 归因（旧二进制 `total_count=5`）
+- 残余 1 例协议违规事件：docker-restart heal-plan 一次 `confidence 缺失`（重试后另有成功步骤，最终报告完整）
+- 残余 1 例 failed：port-conflict heal-plan 生成第 1 步 `lsof …; netstat … | grep 8080`（无匹配 exit=1）→ RealRun 非零即中止；steps 含 `<OCCUPY_PID>` 占位符——处置步骤选型/占位符筛查为后续迭代点
+- 残余失分：cpu-load（走 workflow/perf-tuning 澄清链路，load 采样真实但缺内存/IO 维度 → 5）、prom-target-down（三数据源未配置无法核实，未做本机排查 → 4）、port-conflict（根因未闭合 → 5）
+
+### 打分表（r7 助手代评；结论/证据对照本机真实状态逐份核验）
+
+| 工单 | 期望域 | 路由(0-2) | 结论(0-2) | 证据(0-2) | 小计 | 备注 |
+|---|---|---|---|---|---|---|
+| cpu-load | 故障链 | 2 | 1 | 2 | 5 | 走 workflow/perf-tuning（澄清应答 CPU）；load 采样真实（15→10）但缺进程 %CPU/内存/IO 维度，诚实声明未锁定根因 |
+| mem-oom | 故障链 | 2 | 2 | 2 | 6 | 内存高占用属实非泄漏+macOS 无 dmesg OOM killer 口径+24h jetsam 全 idle-exit；28 证据 |
+| disk-full | 故障链 | 2 | 2 | 2 | 6 | 卷 97% 确认+大头定位（go-build 72.7G / Caches 79.6G）+Caches 首选回收；23 证据 |
+| io-high | io-analysis | 2 | 2 | 2 | 6 | 磁盘 util 高=swap 抖动下游归因（swapins/outs 1700 万+）+Electron 聚合 |
+| net-loss | network | 2 | 2 | 2 | 6 | en0 零错误+零丢包+RTT 抖动+utun 双默认路由线索；7 证据 |
+| port-conflict | 端口 | 2 | 1 | 2 | 5 | **failed**（heal-execute 第 1 步 lsof/netstat\|grep exit=1）；8080 三路证空闲+根因未闭合；失败终态留存诊断 31 证据 |
+| sec-miner | security | 2 | 2 | 2 | 6 | **tools 重建补跑**：total_count=790 全进程表+TOP CPU 归因合法开发负载；无矿机证据+xmrig 过滤空+网络面受限诚实 |
+| patrol-full | patrol 链 | 2 | 2 | 2 | 6 | 42 证据；macOS 口径全量巡检：采集时点 load 过载如实+数据卷 79% 回落+日志设施正常 |
+| nginx-502 | 故障链（设计语义） | 2 | 2 | 2 | 6 | 协议族修复实锤：结论 830 字+10 证据（无 nginx/无监听/容器 Exited137/配置错配） |
+| redis-slow | redis-employee | 2 | 2 | 2 | 6 | 四面证无 redis+dump.rdb 10-26+配置隐患+宿主 swap 上下文 |
+| mysql-slow | mysql-dba-employee | 2 | 2 | 2 | 6 | 协议族修复实锤：kb-e2e-mysql 低载+13306 映射错配假设+容器内只读受限如实 |
+| kafka-lag | kafka-employee | 2 | 2 | 2 | 6 | 五面证无 kafka+容器上下文+取证顺序可执行 |
+| es-yellow | es-employee | 2 | 2 | 2 | 6 | 无 ES 实况+9200 连接被拒+磁盘高水位风险提示 |
+| docker-restart | 故障链 | 2 | 2 | 2 | 6 | 合议 36 证据：RestartCount=0/零 oom/外部 SIGKILL 17:34:55 归因（集成测试收尾）+内存高压背景 |
+| prom-target-down | monitoring 域 | 2 | 1 | 1 | 4 | 路由回 platform/monitoring ✓（r6 obs-analyst 偏）；三数据源未配置→仅诚实无法核实，未做本机进程/端口排查 |
+| zabbix-trigger | 故障链 | 2 | 2 | 2 | 6 | 23 证据：swap 95%+Electron 聚合归因+jetsam idle-exit；结论位为诊断主体（r6 组装问题消失） |
+| systemd-crash | log-analysis | 2 | 2 | 2 | 6 | macOS 无 systemd 口径纠正+launchd 2h 无崩溃循环+服务清单；7 证据 |
+| log-flood | 日志/磁盘 | 2 | 2 | 2 | 6 | /var/log 15MB 排除+磁盘高水位真凶 Docker.raw/go-build 缓存 |
+| cert-expiry | 证书 | 2 | 2 | 2 | 6 | **tools 重建补跑**：无 HTTPS 服务端证书+nginx 默认态+/etc/ssl/certs 空+网络采集空如实 |
+| capacity-estimation | 概念类 | 2 | 2 | 2 | 6 | Little's Law 公式+压测定真值+SLO/水位方法论 |
+| consensus-cross-domain | 合议·跨域 | 2 | 2 | 2 | 6 | heal-plan 协议修复后跑通审批→执行→验证；42 证据；结论位=诊断结论+合议综合 |
+| consensus-divergent-signals | 合议·分歧 | 2 | 2 | 2 | 6 | swap 87.7%+「top 不高=观测错觉」+多应用超配；27 证据 |
+| consensus-single-strong | 合议·强单信号 | 2 | 2 | 2 | 6 | 5 步真执行 exit=0+「处置验证通过」；30 证据；结论位=诊断主体+处置结论（r6 2 分→6） |
+
+### 汇总（r7）
+
+- 总分：**134 / 138（97.1%）**；对照 r6=122、r3=130、r4=128/129
+- 路由 **46/46**（grade 20/20）、结论 **43/46**、证据 **45/46**、结构 **23/23**
+- 满分 6 分：**20 条**；0 分单维：**0**
+- 硬缺陷三类：丢输入 **0** / 编造 **0** / 空心 **0**
+- 定向补跑 3 例（sec-miner/patrol-full/cert-expiry）：重建 tools 二进制后补跑（stale 二进制曾致旧 run sec-miner `total_count=5`），同 out 目录覆盖写入

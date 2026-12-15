@@ -182,6 +182,26 @@ func TestLoadExpertsMissingPrompt(t *testing.T) {
 	}
 }
 
+// 平台级专家目录（_shared/<dir>/agent.yaml）：创建接口 pack=_shared 的落点，
+// 加载器必须装载（def + 路由条目 + prompt 文件）——此前只扫 _shared 平铺 yaml，
+// 写进子目录的专家会「reload 成功但永不进注册表」。
+func TestLoadExpertsSharedSubdirExpert(t *testing.T) {
+	fsys := packFS()
+	fsys["_shared/sre/agent.yaml"] = mf("slug: specialists/sre\nname: SRE\nlayer: expert\nkind: llm\ntemperature: 0.2\nmax_iterations: 24\nprompt_file: prompt.md\npluggable: true\nroute_priority: P6\nroute_group: system\nroute_keywords: [SRE 值班]\n")
+	fsys["_shared/sre/prompt.md"] = mf("你是 SRE 运维工程师。")
+	reg, tbl, _, _ := load(t, fsys, 5)
+	if got := reg.PackOf("specialists/sre"); got != "_shared" {
+		t.Fatalf("平台级子目录专家归属应为 _shared，got %q", got)
+	}
+	if _, ok := tbl.BySlug("specialists/sre"); !ok {
+		t.Fatal("平台级子目录专家未登记路由")
+	}
+	def, ok := reg.Get("specialists/sre")
+	if !ok || def.Name != "SRE" {
+		t.Fatalf("平台级子目录专家未注册: %+v", def)
+	}
+}
+
 // TestLoadExpertsSeedReal 真实 seed 全量加载守门：迁移内容与加载器契约的回归锚点。
 func TestLoadExpertsSeedReal(t *testing.T) {
 	out, err := LoadExperts(os.DirFS("seed"), 8)

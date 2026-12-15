@@ -82,6 +82,27 @@ func TestCreateExpertWritesFiles(t *testing.T) {
 	}
 }
 
+// 平台级 _shared 专家：落盘到 experts/_shared/<dir>/（加载器按平台级专家目录装载）。
+func TestCreateExpertSharedPackWritesUnderShared(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "_shared"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	inv := newAssetInv(t, dir, func() error { return nil })
+	_, path, err := inv.CreateExpert("_shared", "redis-check", goodAgentYAML, "你是 Redis 检查Agent。", "tester")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if path != "_shared/redis-check/agent.yaml" {
+		t.Fatalf("平台级专家 path 形态不符: %q", path)
+	}
+	for _, f := range []string{"agent.yaml", "prompt.md"} {
+		if _, err := os.Stat(filepath.Join(dir, "_shared", "redis-check", f)); err != nil {
+			t.Fatalf("应落盘 _shared/redis-check/%s: %v", f, err)
+		}
+	}
+}
+
 // reload 失败 ⇒ 回滚（目录被删干净），平台留在可用态。
 func TestCreateExpertReloadFailureRollsBack(t *testing.T) {
 	dir := t.TempDir()

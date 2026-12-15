@@ -4,6 +4,7 @@ package agents
 
 import (
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"net/url"
 	"path"
@@ -854,6 +855,52 @@ func loadSharedDefs(fsys fs.FS, packOf map[string]string, kwOwner map[string]kwF
 		entry := &RouteEntry{}
 		if err := yaml.Unmarshal(raw, entry); err != nil {
 			return nil, nil, ekiterrors.Wrapf(err, "_shared/%s 路由段解析", info.Name())
+		}
+		entry.pack = "_shared"
+		if entry.Slug != "" && entry.RoutePriority != "" {
+			for _, kw := range append(slices.Clone(entry.RouteKeywords), entry.Symptoms...) {
+				if first, hit := kwOwner[kw]; hit && first.prio == entry.RoutePriority {
+					return nil, nil, ekiterrors.Newf("关键词/症状 %q 在 %s 与 _shared 同优先级 %s 重复（真歧义，校验失败）", kw, first.pack, entry.RoutePriority)
+				}
+			}
+			entries = append(entries, entry)
+		}
+	}
+	// 平台级专家目录（_shared/<dir>/agent.yaml：POST /experts pack=_shared 的落点）。
+	// 与包内专家同构（def + prompt 文件 + 路由条目）；非专家目录（prompts/skills/...）
+	// 没有 agent.yaml，直接跳过。缺这一轮时创建接口会写盘成功、reload 成功，但专家
+	// 永远不进注册表（列表看不到、路由派发不到）。
+	for _, info := range infos {
+		if !info.IsDir() {
+			continue
+		}
+		baseDir := path.Join("_shared", info.Name())
+		raw, err := fs.ReadFile(fsys, path.Join(baseDir, "agent.yaml"))
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			return nil, nil, err
+		}
+		def := &AgentDef{baseDir: baseDir}
+		if err := yaml.Unmarshal(raw, def); err != nil {
+			return nil, nil, ekiterrors.Wrapf(err, "%s/agent.yaml 解析", baseDir)
+		}
+		def.deriveSkills()
+		if def.Slug == "" {
+			return nil, nil, ekiterrors.Newf("%s/agent.yaml: 缺少 slug", baseDir)
+		}
+		if def.Kind == KindLLM && def.PromptFile != "" {
+			if _, err := resolveAsset(fsys, def, def.PromptFile); err != nil {
+				return nil, nil, ekiterrors.Wrapf(err, "%s", baseDir)
+			}
+		}
+		packOf[def.Slug] = "_shared"
+		defs = append(defs, def)
+
+		entry := &RouteEntry{}
+		if err := yaml.Unmarshal(raw, entry); err != nil {
+			return nil, nil, ekiterrors.Wrapf(err, "%s/agent.yaml 路由段解析", baseDir)
 		}
 		entry.pack = "_shared"
 		if entry.Slug != "" && entry.RoutePriority != "" {

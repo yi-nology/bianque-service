@@ -151,7 +151,7 @@ func (e *Engine) execChain(ctx context.Context, sess *model.Session, topID *uint
 	}
 	if strings.TrimSpace(strings.ToLower(mode)) == "readonly" && ch != nil {
 		if ok, why := wfengine.ReadOnly(*ch); !ok {
-			e.c.Logf("wfengine: 链 %s 不在只读子集（%s），走既有图执行器", ch.Slug, why)
+			e.c.LogWarn("wfengine: 链 %s 不在只读子集（%s），走既有图执行器", ch.Slug, why)
 		}
 	}
 	return e.execGraph(ctx, sess, topID, ch, st)

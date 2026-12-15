@@ -438,6 +438,15 @@ func (e *Engine) RunPackChain(ctx context.Context, sess *model.Session, input, r
 	chain := st.Chain
 
 	report, recSource := rpt.Aggregate(ch.Slug, chain)
+	if strings.TrimSpace(report.Conclusion) == "" {
+		// 无报告产出节点（notify/approval-only 链等）聚合为空壳：终报至少如实交代
+		// 链执行结果与失败语义（43 实弹 e2e 审批链：结论空、置信 high、0 证据）。
+		report.Conclusion = chainEmptyConclusion(ch.Slug, nodeCount, st.Aborted)
+		report.Confidence = protocol.ConfidenceMedium
+		if strings.TrimSpace(report.Summary) == "" {
+			report.Summary = report.Conclusion
+		}
+	}
 	// ③' 结论合议（spec 2026-09-15-verdict-judge-design §5）：输入=链上各步原始报告；
 	// reject 了建议来源报告时阻塞自动进方案（唯一「牙齿」，dispute 仅钳置信度）；
 	// 合议报告进 chain artifacts——wantPlan 显式要方案时方案环节可见裁决。
@@ -521,4 +530,13 @@ func detPipeReq(sess *model.Session, slug string, stepID uint64, instruction str
 	return runner.RunRequest{AgentSlug: slug, CaseID: sess.CaseID, SessionID: sess.SessionID,
 		Depth: 1, StepID: stepID, Instruction: instruction, Host: sess.Host,
 		Cluster: sess.Cluster, PolicyMode: sess.PolicyMode}
+}
+
+// chainEmptyConclusion 无报告产出节点链的终报结论兜底（notify/approval-only 链
+// 聚合后结论为空时）：如实交代链执行结果，不产出空白结论空壳。
+func chainEmptyConclusion(slug string, nodeCount int, aborted string) string {
+	if a := strings.TrimSpace(aborted); a != "" {
+		return "链 " + slug + " 已终止：" + a
+	}
+	return fmt.Sprintf("链 %s 执行完成（共 %d 个节点，无诊断报告产出节点）", slug, nodeCount)
 }

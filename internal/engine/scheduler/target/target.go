@@ -468,7 +468,8 @@ func (s *TargetResolver) MaybeTargetMigrate(ctx context.Context, db *gorm.DB, de
 	// 每个 skip 分支带 reason 落日志（每轮至多一条，量可忽略）：下次「该迁没迁」
 	// 直接 grep migrate-skip 定位，不必再加临时日志重跑。
 	skip := func(reason string) {
-		s.Logf("migrate-skip session=%s %s", sess.SessionID, reason)
+		// 首轮无历史等正常跳过走 warn 档（43 实弹：首轮每会话一条 ERROR 噪声）。
+		s.LogWarn("migrate-skip session=%s %s", sess.SessionID, reason)
 	}
 	if dec == nil {
 		skip("reason=nil-dec")

@@ -58,3 +58,13 @@ func TestRunPackChainGraphStillRuns(t *testing.T) {
 		t.Fatalf("图链应烧了 LLM")
 	}
 }
+
+// TestChainEmptyConclusion 无报告产出链终报结论兜底（43 实弹 e2e 审批链空壳）。
+func TestChainEmptyConclusion(t *testing.T) {
+	if got := chainEmptyConclusion("workflow/custom/e2e-approval-gate", 3, ""); !strings.Contains(got, "执行完成") || !strings.Contains(got, "3 个节点") {
+		t.Fatalf("空报告兜底文案不符: %q", got)
+	}
+	if got := chainEmptyConclusion("workflow/x", 2, "人工闸门驳回，链终止"); !strings.Contains(got, "已终止") || !strings.Contains(got, "人工闸门驳回") {
+		t.Fatalf("终止语义未保留: %q", got)
+	}
+}

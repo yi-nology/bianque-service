@@ -1,10 +1,10 @@
-# bianque（扁鹊）· 智能运维多智能体平台
+# bianque（扁鹊）· 智能
 
 > 声明纪律：本 README 只写已被测试/实弹钉住的能力；设计未实施的能力只在
 > `docs/superpowers/specs/`（头部带状态行），待办与已知缺口在 [`bianque-pending.md`](bianque-pending.md)。
 
-基于 **agentkit + ekit + Hertz + Eino** 的运维多智能体引擎，取代 OpenCode 版 `kyaiops-agents`。
-面向 Linux 服务器（Ubuntu/CentOS/麒麟 V10 服务器与桌面/openEuler 等）。**通用诊断平台**：专家=外置领域包（`experts/` 目录，首次启动自动落盘种子参考包），新领域接入=放包+挂 MCP 工具，平台代码零改动（包格式契约见 [`docs/PACK_GUIDE.md`](docs/PACK_GUIDE.md)）；控制台扩展中心（「专家/技能/MCP/凭证」页+插件市场）可启停/重载/编辑/装包；凭证为第四平面（SSH/K8s 凭证声明式类型+加密存储+MCP 注入；`llm_api` 类型=用户自带 LLM 端点直连推理链（批次二百五十七），见 [`docs/CREDENTIALS_GUIDE.md`](docs/CREDENTIALS_GUIDE.md) §6）。平台画像见种子包 `internal/agents/seed/_shared/prompts/platform-matrix.md`。
+基于 **agentkit + ekit + Hertz + Eino** 的多智能体协作平台（专业角色 + 工作流 + 治理闸门），取代 OpenCode 版 `kyaiops-agents`。
+内置运维场景覆盖 Linux 服务器（Ubuntu/CentOS/麒麟 V10 服务器与桌面/openEuler 等），也支持研发交付、产品数据等通用专业角色。**角色与流程资产外置**：专家=外置领域包（`experts/` 目录，首次启动自动落盘种子参考包；`_shared/<dir>/` 存放平台级角色），新领域接入=放包+挂 MCP 工具，平台代码零改动（包格式契约见 [`docs/PACK_GUIDE.md`](docs/PACK_GUIDE.md)）；控制台扩展中心（「专家/技能/MCP/凭证」页+插件市场）可启停/重载/编辑/装包；凭证为第四平面（SSH/K8s 凭证声明式类型+加密存储+MCP 注入；`llm_api` 类型=用户自带 LLM 端点直连推理链（批次二百五十七），见 [`docs/CREDENTIALS_GUIDE.md`](docs/CREDENTIALS_GUIDE.md) §6）。平台画像见种子包 `internal/agents/seed/_shared/prompts/platform-matrix.md`。
 望闻问切——采集、判读、根因、方案；治理前置，权限即拓扑。
 
 **四条对外通路**：控制台（人用）｜MCP 工具面（模型用）｜OpenAI 兼容端点（SDK 用）｜

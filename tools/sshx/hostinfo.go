@@ -47,6 +47,11 @@ func lookupIP(host string) ([]net.IPAddr, error) {
 	return net.DefaultResolver.LookupIPAddr(ctx, host)
 }
 
+// lookupIPFn ValidateHost 的解析入口（可注入，测试隔离真实 DNS）：部分环境
+// （代理/fake-ip DNS）会把任意未知名解析成 198.18.x 假地址，靠真实查询判
+// 「不可解析」不再可靠。
+var lookupIPFn = lookupIP
+
 // lookupAddr 带截止的反解（net.LookupAddr 等价，超时按失败计）。
 func lookupAddr(addr string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), dnsLookupTimeout)
@@ -133,10 +138,10 @@ func ValidateHost(host string) error {
 		}
 		return nil
 	}
-	if _, err := lookupIP(h); err != nil {
+	if _, err := lookupIPFn(h); err != nil {
 		// 非 DNS 名：回退查 ssh_config 的 hostname 别名（如容器端口映射场景）
 		if resolved := configHostname(h); resolved != "" {
-			if _, err := lookupIP(resolved); err == nil {
+			if _, err := lookupIPFn(resolved); err == nil {
 				return nil
 			}
 		}

@@ -1323,10 +1323,10 @@ func TestCollectProcessInfoBusyBoxFallback(t *testing.T) {
 func TestCollectProcessInfoBusyBoxFullFallback(t *testing.T) {
 	// 全 -eo 面失败（连无 sort 的都挂）+ BSD -Ao 中间形同败：allPs 同步降级，僵尸照常解析。
 	calls := withRun(t, []RunResult{
-		rcResult(127, "", "not found"),                           // gnu --sort
-		okResult("0.10 0.20 0.30 1/100 999"),                     // loadavg
-		rcResult(127, "", "not found"),                           // allPs -eo
-		rcResult(127, "", "ps: unrecognized option: A"),          // ps -Ao（BSD 中间形同败）
+		rcResult(127, "", "not found"),                  // gnu --sort
+		okResult("0.10 0.20 0.30 1/100 999"),            // loadavg
+		rcResult(127, "", "not found"),                  // allPs -eo
+		rcResult(127, "", "ps: unrecognized option: A"), // ps -Ao（BSD 中间形同败）
 		okResult("  PID  PPID USER     STAT COMMAND     ARGS\n   7     1 root     S    sh          sh\n   9     1 root     Zs   cat         [cat] <defunct>"),
 		okResult("  PID  PPID STAT  COMMAND\n    7     1 S     sh\n    9     1 Zs    cat"),
 	})

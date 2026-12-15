@@ -1,6 +1,7 @@
 package sshx
 
 import (
+	"context"
 	"errors"
 	"net"
 	"os"
@@ -17,6 +18,15 @@ func withAliases(t *testing.T, names []string) {
 	orig := selfAliasesFn
 	selfAliasesFn = func() []string { return names }
 	t.Cleanup(func() { selfAliasesFn = orig })
+}
+
+// withLookup 注入 ValidateHost 的 DNS 解析入口（隔离真实 DNS：代理/fake-ip
+// 环境会把任意未知名解析成假地址）。
+func withLookup(t *testing.T, fn func(string) ([]net.IPAddr, error)) {
+	t.Helper()
+	orig := lookupIPFn
+	lookupIPFn = fn
+	t.Cleanup(func() { lookupIPFn = orig })
 }
 
 // withHook 注入 ssh_config 别名回退钩子（本任务默认空实现，Task 7 填充）。
@@ -169,6 +179,12 @@ func TestValidateHost(t *testing.T) {
 // 回退名可解析则通过；回退名仍不可解析则错误串仍用原始 host。
 func TestValidateHostConfigHook(t *testing.T) {
 	t.Run("回退名可解析 → 通过", func(t *testing.T) {
+		withLookup(t, func(host string) ([]net.IPAddr, error) {
+			if host == "myalias" {
+				return nil, &net.DNSError{Err: "no such host", Name: host}
+			}
+			return net.DefaultResolver.LookupIPAddr(context.Background(), host)
+		})
 		withHook(t, func(host string) string {
 			if host == "myalias" {
 				return "127.0.0.1"
@@ -180,6 +196,9 @@ func TestValidateHostConfigHook(t *testing.T) {
 		}
 	})
 	t.Run("回退名仍不可解析 → 错误串用原始 host", func(t *testing.T) {
+		withLookup(t, func(host string) ([]net.IPAddr, error) {
+			return nil, &net.DNSError{Err: "no such host", Name: host}
+		})
 		withHook(t, func(host string) string { return "999.1.1.1" })
 		err := ValidateHost("myalias")
 		if err == nil {

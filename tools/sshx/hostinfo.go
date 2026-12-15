@@ -138,6 +138,12 @@ func ValidateHost(host string) error {
 		}
 		return nil
 	}
+	// 形似 IPv4 点分数但 ParseIP 失败（999.1.1.1 类）：直接判非法、不走 DNS——
+	// fake-ip DNS 代理（198.18.x）会把任意未知名解析成假地址，否则非法 IP 被当
+	// 主机名静默通过（本机 2026-12-15 代理 DNS 环境实弹）。
+	if dottedNumericHost(h) {
+		return fmt.Errorf("host %s 无法解析且无 ssh_config 别名", h)
+	}
 	if _, err := lookupIPFn(h); err != nil {
 		// 非 DNS 名：回退查 ssh_config 的 hostname 别名（如容器端口映射场景）
 		if resolved := configHostname(h); resolved != "" {
@@ -148,6 +154,25 @@ func ValidateHost(host string) error {
 		return fmt.Errorf("host %s 无法解析且无 ssh_config 别名", h)
 	}
 	return nil
+}
+
+// dottedNumericHost 判定形似 IPv4 点分数（4 段纯数字）——ParseIP 失败时不该再走 DNS。
+func dottedNumericHost(h string) bool {
+	parts := strings.Split(h, ".")
+	if len(parts) != 4 {
+		return false
+	}
+	for _, p := range parts {
+		if p == "" {
+			return false
+		}
+		for i := 0; i < len(p); i++ {
+			if p[i] < '0' || p[i] > '9' {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // ProbeTimeout 探测超时（秒）：env AIOPS_PROBE_TIMEOUT，默认 5.0；

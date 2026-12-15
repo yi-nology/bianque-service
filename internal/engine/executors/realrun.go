@@ -79,7 +79,16 @@ func (r shellResult) errText() string {
 		return r.Error.Message
 	}
 	if r.Data.ExitCode != 0 {
-		return fmt.Sprintf("exit=%d stderr=%s", r.Data.ExitCode, firstLineN(r.Data.Stderr, 200))
+		msg := firstLineN(r.Data.Stderr, 200)
+		if strings.TrimSpace(msg) == "" {
+			// 部分命令把错误写在 stdout（macOS osascript 实弹：exit=1 而 stderr 为空、
+			// 输出 "execution error: … (-128)"）——空 stderr 时回退 stdout，避免错误串
+			// 退化成 "exit=1 stderr=" 的空壳。
+			if so := firstLineN(r.Data.Stdout, 200); strings.TrimSpace(so) != "" {
+				return fmt.Sprintf("exit=%d stdout=%s", r.Data.ExitCode, so)
+			}
+		}
+		return fmt.Sprintf("exit=%d stderr=%s", r.Data.ExitCode, msg)
 	}
 	return "执行器返回 success=false"
 }

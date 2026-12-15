@@ -10,6 +10,8 @@ import (
 
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
+
+	"git.enjoye.top/enjoydream/bianque/tools/result"
 )
 
 // fakeShellTool 固定返回的 shell_execute 测试桩。
@@ -222,5 +224,28 @@ func TestRealRunPartialApprovalSkip(t *testing.T) {
 	}
 	if skippedEvt == nil {
 		t.Fatalf("应有一发 [skipped] 事件且 seq=2: %v", published)
+	}
+}
+
+// r6 实弹根修：macOS osascript 把错误写 stdout、stderr 为空——errText 空 stderr 时
+// 回退 stdout，避免错误串退化成 "exit=1 stderr=" 的空壳。
+func TestShellResultErrTextStdoutFallback(t *testing.T) {
+	r := shellResult{Data: result.ShellData{
+		ExitCode: 1,
+		Stdout:   "28:32: execution error: “ZCode”遇到一个错误：用户已取消。 (-128)\nmore",
+	}}
+	got := r.errText()
+	if !strings.Contains(got, "exit=1 stdout=") || !strings.Contains(got, "用户已取消") {
+		t.Fatalf("空 stderr 应回退 stdout，得 %q", got)
+	}
+	// stderr 非空保持原口径。
+	r2 := shellResult{Data: result.ShellData{ExitCode: 2, Stderr: "boom\nsecond", Stdout: "ignored"}}
+	if got := r2.errText(); got != "exit=2 stderr=boom" {
+		t.Fatalf("stderr 非空应保持原口径，得 %q", got)
+	}
+	// 双空保持原空壳形态（不引入新文案）。
+	r3 := shellResult{Data: result.ShellData{ExitCode: 3}}
+	if got := r3.errText(); got != "exit=3 stderr=" {
+		t.Fatalf("双空应保持原形态，得 %q", got)
 	}
 }

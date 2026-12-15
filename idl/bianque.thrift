@@ -376,6 +376,12 @@ service BianqueAPI {
     // 技能挂摘（页面运行时组合专家：覆盖集写 DB，立即生效；reset=true 回文件基座）
     expert.ExpertSkillsView SetExpertSkills(1: expert.SetExpertSkillsReq req) (api.post="/api/v1/experts/skills")
 
+    // 角色定义查看（agent.yaml + 提示词全文；编辑弹窗用；专家管理面权限）
+    expert.ExpertContentView GetExpertContent(1: expert.GetExpertContentReq req) (api.get="/api/v1/experts/content")
+
+    // 角色定义保存（写回 agent.yaml + 提示词 + reload 热生效；失败自动回滚）
+    expert.SetExpertContentView SetExpertContent(1: expert.SetExpertContentReq req) (api.post="/api/v1/experts/content")
+
     // 技能名册（独立管理：元数据+mode+来源+被引用专家）
     skill.ListSkillsView ListSkills() (api.get="/api/v1/skills")
 

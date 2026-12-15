@@ -27,6 +27,7 @@ import (
 // 审计按类型过滤用）。
 const (
 	eventExpertCreated = "expert_created"
+	eventExpertUpdated = "expert_updated"
 	eventPackCreated   = "pack_created"
 )
 
@@ -40,6 +41,63 @@ var expertLayerRe = regexp.MustCompile(`^(primary|flow|expert|support|governance
 // expertKindRe 专家类型合法值。
 var expertKindRe = regexp.MustCompile(`^(engine|llm|stub)$`)
 
+// validateExpertYAML 专家内容校验单源（CreateExpert / SetExpertContent 共用）：
+// 解析到加载器同源结构体并校验必填项/枚举/路由分组。promptFileName 非空时要求
+// prompt_file 与之相等（创建=prompt.md；编辑=原值不可变，防改写指向共享 prompt）。
+func validateExpertYAML(expertsDir, agentYAML, prompt, promptFileName string) (agents.AgentDef, error) {
+	// 内容同源校验：yaml.Unmarshal 到 agents 包的结构体（加载器同一套类型）——
+	// 校验器与加载器不同源 ⇒ 草稿能过校验、落盘却装载失败。
+	var def agents.AgentDef
+	if err := yaml.Unmarshal([]byte(agentYAML), &def); err != nil {
+		return agents.AgentDef{}, ekiterrors.NewBadRequestError("agent.yaml 解析失败: " + err.Error())
+	}
+	var route agents.RouteEntry
+	if err := yaml.Unmarshal([]byte(agentYAML), &route); err != nil {
+		return agents.AgentDef{}, ekiterrors.NewBadRequestError("agent.yaml 路由段解析失败: " + err.Error())
+	}
+	if strings.TrimSpace(def.Slug) == "" {
+		return agents.AgentDef{}, ekiterrors.NewBadRequestError("agent.yaml 缺少 slug")
+	}
+	if strings.HasPrefix(def.Slug, "workflow/") {
+		return agents.AgentDef{}, ekiterrors.NewBadRequestError("agent.yaml 的 slug 不得占用 workflow/ 保留命名空间: " + def.Slug)
+	}
+	if strings.TrimSpace(def.Name) == "" {
+		return agents.AgentDef{}, ekiterrors.NewBadRequestError("agent.yaml 缺少 name")
+	}
+	if !expertLayerRe.MatchString(def.Layer) {
+		return agents.AgentDef{}, ekiterrors.NewBadRequestError("agent.yaml 的 layer 非法（primary|flow|expert|support|governance）: " + def.Layer)
+	}
+	if !expertKindRe.MatchString(def.Kind) {
+		return agents.AgentDef{}, ekiterrors.NewBadRequestError("agent.yaml 的 kind 非法（engine|llm|stub）: " + def.Kind)
+	}
+	if def.Kind == "llm" {
+		if strings.TrimSpace(def.PromptFile) == "" {
+			return agents.AgentDef{}, ekiterrors.NewBadRequestError("kind=llm 必须声明 prompt_file")
+		}
+		// prompt_file 指向的文件必须真的落盘——加载期 resolveAsset 找不到就整包装载失败。
+		// 创建只写 prompt.md；编辑只写回原提示词文件（二者都不允许改指向）。
+		if promptFileName != "" && def.PromptFile != promptFileName {
+			return agents.AgentDef{}, ekiterrors.NewBadRequestError("prompt_file 只支持 " + promptFileName + "（本次只落盘这一个提示文件）: " + def.PromptFile)
+		}
+	}
+	if strings.TrimSpace(prompt) == "" {
+		return agents.AgentDef{}, ekiterrors.NewBadRequestError("专家提示正文为空")
+	}
+	if strings.TrimSpace(route.RoutePriority) == "" {
+		return agents.AgentDef{}, ekiterrors.NewBadRequestError("agent.yaml 缺少 route_priority（专家无路由入口则派发不到）")
+	}
+	// route_group 必须在平台合法分组清单内（加载期同一份清单）——非法值会让**整包**
+	// 加载失败 ⇒ 平台起不来。落盘前拦下并说清合法值（加载期才发现时，报错会退化成
+	// 「重载失败」，用户看不到真因——这正是实测踩到的形态）。
+	if groups := agents.RouteGroups(expertsDir); len(groups) > 0 {
+		if route.RouteGroup != "-" && !slices.Contains(groups, route.RouteGroup) {
+			return agents.AgentDef{}, ekiterrors.NewBadRequestError(fmt.Sprintf(
+				"agent.yaml 的 route_group 非法 %q（合法值：%s）", route.RouteGroup, strings.Join(groups, "、")))
+		}
+	}
+	return def, nil
+}
+
 // CreateExpert 新建专家：experts/<pack>/<dir>/agent.yaml + prompt.md → reload 热生效。
 //
 // 校验序列（先纯参数、再内容、最后文件系统）：格式校验全部先于任何 Join/Stat，
@@ -51,55 +109,9 @@ func (s *InventorySvc) CreateExpert(pack, dir, agentYAML, prompt, operator strin
 	if !expertDirRe.MatchString(dir) {
 		return "", "", ekiterrors.NewBadRequestError(fmt.Sprintf("专家目录名非法（%s）: %q", expertDirRe.String(), dir))
 	}
-	// 内容同源校验：yaml.Unmarshal 到 agents 包的结构体（加载器同一套类型）——
-	// 校验器与加载器不同源 ⇒ 草稿能过校验、落盘却装载失败。
-	var def agents.AgentDef
-	if err := yaml.Unmarshal([]byte(agentYAML), &def); err != nil {
-		return "", "", ekiterrors.NewBadRequestError("agent.yaml 解析失败: " + err.Error())
-	}
-	var route agents.RouteEntry
-	if err := yaml.Unmarshal([]byte(agentYAML), &route); err != nil {
-		return "", "", ekiterrors.NewBadRequestError("agent.yaml 路由段解析失败: " + err.Error())
-	}
-	if strings.TrimSpace(def.Slug) == "" {
-		return "", "", ekiterrors.NewBadRequestError("agent.yaml 缺少 slug")
-	}
-	if strings.HasPrefix(def.Slug, "workflow/") {
-		return "", "", ekiterrors.NewBadRequestError("agent.yaml 的 slug 不得占用 workflow/ 保留命名空间: " + def.Slug)
-	}
-	if strings.TrimSpace(def.Name) == "" {
-		return "", "", ekiterrors.NewBadRequestError("agent.yaml 缺少 name")
-	}
-	if !expertLayerRe.MatchString(def.Layer) {
-		return "", "", ekiterrors.NewBadRequestError("agent.yaml 的 layer 非法（primary|flow|expert|support|governance）: " + def.Layer)
-	}
-	if !expertKindRe.MatchString(def.Kind) {
-		return "", "", ekiterrors.NewBadRequestError("agent.yaml 的 kind 非法（engine|llm|stub）: " + def.Kind)
-	}
-	if def.Kind == "llm" {
-		if strings.TrimSpace(def.PromptFile) == "" {
-			return "", "", ekiterrors.NewBadRequestError("kind=llm 必须声明 prompt_file")
-		}
-		// prompt_file 指向的文件必须真的落盘——加载期 resolveAsset 找不到就整包装载失败。
-		// 本接口只写 prompt.md 一个提示文件，故 prompt_file 必须是它。
-		if def.PromptFile != "prompt.md" {
-			return "", "", ekiterrors.NewBadRequestError("prompt_file 只支持 prompt.md（本次创建只落盘这一个提示文件）: " + def.PromptFile)
-		}
-	}
-	if strings.TrimSpace(prompt) == "" {
-		return "", "", ekiterrors.NewBadRequestError("专家提示正文为空")
-	}
-	if strings.TrimSpace(route.RoutePriority) == "" {
-		return "", "", ekiterrors.NewBadRequestError("agent.yaml 缺少 route_priority（专家无路由入口则派发不到）")
-	}
-	// route_group 必须在平台合法分组清单内（加载期同一份清单）——非法值会让**整包**
-	// 加载失败 ⇒ 平台起不来。落盘前拦下并说清合法值（加载期才发现时，报错会退化成
-	// 「重载失败」，用户看不到真因——这正是实测踩到的形态）。
-	if groups := agents.RouteGroups(s.expertsDir); len(groups) > 0 {
-		if route.RouteGroup != "-" && !slices.Contains(groups, route.RouteGroup) {
-			return "", "", ekiterrors.NewBadRequestError(fmt.Sprintf(
-				"agent.yaml 的 route_group 非法 %q（合法值：%s）", route.RouteGroup, strings.Join(groups, "、")))
-		}
+	def, err := validateExpertYAML(s.expertsDir, agentYAML, prompt, "prompt.md")
+	if err != nil {
+		return "", "", err
 	}
 
 	s.mu.Lock()

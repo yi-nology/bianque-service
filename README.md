@@ -70,7 +70,7 @@ make build-console        # 从前端兄弟仓 dist 注入 cmd/bianque/web/dist 
 
 - 专家定义外置于 `experts/` 领域包（文件管定义、页面管状态）；改包文件后控制台「专家」页点重载即热生效
 - 启停立即生效：路由 miss 留痕（决策树「插拔闸门」节点）、扇出剔除、链内兜底拦截；基座/安全红线锁定不可禁用
-- API：`GET /api/v1/experts` · `POST /api/v1/experts/enabled` `{slug,enabled}` · `POST /api/v1/experts/skills` `{slug,skills,reset}`（页面挂摘技能，立即生效） · `POST /api/v1/experts/reload`
+- API：`GET /api/v1/experts` · `POST /api/v1/experts/enabled` `{slug,enabled}` · `POST /api/v1/experts/skills` `{slug,skills,reset}`（页面挂摘技能，立即生效） · `GET/POST /api/v1/experts/content`（角色定义读写：agent.yaml + 提示词；写回原文件 + reload 热生效，失败自动回滚） · `POST /api/v1/experts`（新建，`pack=_shared` 落平台级角色目录） · `POST /api/v1/experts/reload`
 - 技能组合：专家 `skills:` 跨包自由引用包内/`_shared` 技能，页面挂摘覆盖文件基座（`reset:true` 恢复）；`--init-experts` 可强制补缺种子文件（不覆盖已有）
 - 三平面契约（完整版已落地）：SKILL.md frontmatter `version`/`maturity`/`requires_mcp`/`provides`/`deprecated`（`_shared` 缺省 frozen；弃用到期仍被引用 → reload 400）；专家 `skills` 支持 `{name, version 区间, optional}`（无挂摘时区间不满足 → 400，有挂摘整专家跳过）；`<包>/mcp/<server>.yaml` 工具面契约清单（对账全警告级）；pack.yaml `depends_on`/`provides`/`requires_credentials`。装配血缘单源 `Lineage`：`GET /api/v1/lineage?focus=&depth=` 邻接子图，reload 响应带结构化 `impact`（版本/成熟度/弃用/工具面/引用边跃迁），控制台血缘跨页跳转 + 影响面 Drawer。作者工具链 `make pack-lint`（与 reload 同一校验矩阵，已并入 `make check`）+ k8s 骨架包 `docs/examples/k8s-pack-skeleton/`。契约见 [`docs/PACK_GUIDE.md`](docs/PACK_GUIDE.md) §2–§4/§8
 - 技能/MCP 管理页：技能 mode 切换 + 正文编辑（frontmatter 平台保留，保存即热生效）；MCP 清单（工具列=授予关系推导）+ server 运行时启停——禁用=派发时工具不可见（进程保留、agent 会话内如实降级），conf 层 `enabled: false` 仍是硬关

@@ -1838,3 +1838,15 @@ func UpdateProject(ctx context.Context, c *app.RequestContext) {
 func DeleteProject(ctx context.Context, c *app.RequestContext) {
 	projectHandlers{}.DeleteProject(ctx, c)
 }
+
+// GetExpertContent .
+// @router /api/v1/experts/content [GET]
+func GetExpertContent(ctx context.Context, c *app.RequestContext) {
+	expertsHandlers{}.GetExpertContent(ctx, c)
+}
+
+// SetExpertContent .
+// @router /api/v1/experts/content [POST]
+func SetExpertContent(ctx context.Context, c *app.RequestContext) {
+	expertsHandlers{}.SetExpertContent(ctx, c)
+}

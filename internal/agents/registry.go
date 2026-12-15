@@ -98,6 +98,11 @@ type AgentDef struct {
 	baseDir     string            `yaml:"-"` // 资产解析基目录（包内相对路径的根）
 }
 
+// BaseDir 资产所在目录（相对 experts 根）：包内专家 "pack/dir"、平台级子目录
+// 专家 "_shared/<dir>"、平台治理平铺定义 "_shared"。只读访问器——服务层编辑角色
+// 定义时据此定位 agent.yaml / 提示词文件（与加载期 baseDir 同一事实源）。
+func (d *AgentDef) BaseDir() string { return d.baseDir }
+
 // SpawnableByCaller spawn 许可判定（笼子 1：可 spawn 名单=拓扑裁定）。
 func (d *AgentDef) SpawnableByCaller(caller string) bool {
 	return slices.Contains(d.SpawnableBy, caller)

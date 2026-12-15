@@ -195,3 +195,58 @@ func (expertsHandlers) CreateExpert(ctx context.Context, c *app.RequestContext) 
 	}
 	mw.SuccessResp(c, &expert.CreateExpertView{Slug: slug, Path: path})
 }
+
+// GetExpertContent 角色定义查看（agent.yaml + 提示词全文；编辑弹窗用）。
+func (expertsHandlers) GetExpertContent(ctx context.Context, c *app.RequestContext) {
+	if !requirePerm(ctx, c, bianqueauth.PermExpertManage) {
+		return
+	}
+	// 角色提示词是敏感资产：分享 token 不配读（对齐 GetExpertSoul / GetSkillContent）。
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	var req expert.GetExpertContentReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	row, err := deps.Inventory.ExpertContent(req.Slug)
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &expert.ExpertContentView{
+		Slug: row.Slug, Name: row.Name, Pack: row.Pack, Dir: row.Dir,
+		Content: row.Content, Prompt: row.Prompt,
+		Editable: row.Editable, EditableReason: row.EditableReason,
+	})
+}
+
+// SetExpertContent 角色定义保存（写回 agent.yaml + 提示词 + reload 热生效）。
+func (expertsHandlers) SetExpertContent(ctx context.Context, c *app.RequestContext) {
+	if !requirePerm(ctx, c, bianqueauth.PermExpertManage) {
+		return
+	}
+	var req expert.SetExpertContentReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if strings.TrimSpace(req.Slug) == "" {
+		codedRespOfStatus(c, 400, "缺少角色 slug")
+		return
+	}
+	// 体量上限（对齐技能正文 256KB 纪律）：agent.yaml 进加载器、提示词进系统提示。
+	if len(req.Content) > 128<<10 {
+		codedRespOfStatus(c, 400, "角色定义超过 128KB 上限，请精简")
+		return
+	}
+	if len(req.Prompt) > 256<<10 {
+		codedRespOfStatus(c, 400, "角色提示词超过 256KB 上限，请精简")
+		return
+	}
+	path, err := deps.Inventory.SetExpertContent(req.Slug, req.Content, req.Prompt, operatorOf(c))
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &expert.SetExpertContentView{Slug: req.Slug, Path: path})
+}

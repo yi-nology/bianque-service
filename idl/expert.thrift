@@ -121,3 +121,35 @@ struct CreateExpertView {
     1: string slug (api.json="slug") // 落盘后专家的全局 slug
     2: string path (api.json="path") // 相对 experts 根的落盘路径
 }
+
+// ── 角色定义编辑（LoopForge「角色定义」对齐：新建之后可继续改定义与提示词）──
+//
+// 读写对象 = 角色目录内 agent.yaml + 原提示词文件（prompt_file 不可改指向）。
+// 平台治理平铺定义（_shared/*.yaml）、基座锁定与非 LLM 角色不可编辑（editable=false +
+// editable_reason 说明原因）。
+
+struct GetExpertContentReq {
+    1: string slug (api.query="slug") // 两段式 slug（query 传递，避免路径参数段数冲突）
+}
+
+struct ExpertContentView {
+    1: string slug                (api.json="slug")
+    2: string name                (api.json="name")
+    3: string pack                (api.json="pack")
+    4: string dir                 (api.json="dir")
+    5: string content             (api.json="content")       // agent.yaml 全文
+    6: string prompt              (api.json="prompt")        // 角色提示词全文
+    7: bool editable              (api.json="editable")
+    8: string editable_reason     (api.json="editable_reason") // 不可编辑原因（空=可编辑）
+}
+
+struct SetExpertContentReq {
+    1: string slug    (api.json="slug")
+    2: string content (api.json="content") // agent.yaml 全文
+    3: string prompt  (api.json="prompt")  // 角色提示词全文
+}
+
+struct SetExpertContentView {
+    1: string slug (api.json="slug")
+    2: string path (api.json="path") // 相对 experts 根的落盘路径
+}

@@ -1847,3 +1847,13 @@ func _id3Mw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _getexpertcontentMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _setexpertcontentMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

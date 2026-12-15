@@ -471,3 +471,44 @@ func TestJudgeInstructionCitesEvidenceIDs(t *testing.T) {
 		}
 	}
 }
+
+// r6 实弹组装语义根修：终局报告结论位保留诊断结论主体，处置/验证结论追加在后；
+// 证据前序合并照旧（plan/verify 产物 = 处置验证报告或失败域兜底壳）。
+func TestFinalizeWithPlanKeepsDiagnosisConclusion(t *testing.T) {
+	base := &protocol.Report{AgentName: "workflow/fault-diagnosis", Domain: "故障诊断",
+		Conclusion: "磁盘 92% 高水位+swap 97.8% 属实", Confidence: protocol.ConfidenceMedium,
+		Evidence: []protocol.Evidence{{Tool: "df", Snippet: "92%"}}}
+	verify := &protocol.Report{AgentName: "处置验证Agent", Domain: "验证",
+		Conclusion: "处置验证通过：8 个步骤全部执行成功（exit=0）", Confidence: protocol.ConfidenceHigh,
+		Evidence: []protocol.Evidence{{Tool: "verify", Snippet: "8/8"}}}
+	final := FinalizeWithPlan(nil, verify, base, "")
+	if !strings.Contains(final.Conclusion, "磁盘 92% 高水位") {
+		t.Fatalf("终报结论应保留诊断结论主体，得 %q", final.Conclusion)
+	}
+	if !strings.Contains(final.Conclusion, "处置验证通过") {
+		t.Fatalf("终报结论应包含处置/验证结论，得 %q", final.Conclusion)
+	}
+	if strings.Index(final.Conclusion, "磁盘 92%") > strings.Index(final.Conclusion, "处置验证通过") {
+		t.Fatalf("诊断结论应排在处置结论之前，得 %q", final.Conclusion)
+	}
+	if len(final.Evidence) != 2 || final.Evidence[0].Tool != "df" {
+		t.Fatalf("证据前序合并应保持（base 在前）：%+v", final.Evidence)
+	}
+	// 失败域壳形态（heal-plan 失败兜底）：诊断结论仍在，失败域说明如实附后。
+	degraded := &protocol.Report{AgentName: "自愈方案Agent", Domain: "未知", Confidence: protocol.ConfidenceLow,
+		Conclusion: rpt.DegradedMark + "：workflow/heal-plan: protocol: 输出不是统一报告 JSON"}
+	final2 := FinalizeWithPlan(nil, degraded, base, "")
+	if !strings.Contains(final2.Conclusion, "磁盘 92% 高水位") || !strings.Contains(final2.Conclusion, "失败/未确认") {
+		t.Fatalf("失败域壳形态也应保诊断结论+失败说明，得 %q", final2.Conclusion)
+	}
+	// 去重与空安全。
+	if got := joinConclusionKeepBody("", "x"); got != "x" {
+		t.Fatalf("body 空应取 tail，得 %q", got)
+	}
+	if got := joinConclusionKeepBody("x", ""); got != "x" {
+		t.Fatalf("tail 空应取 body，得 %q", got)
+	}
+	if got := joinConclusionKeepBody("x", "x；y"); got != "x；y" {
+		t.Fatalf("tail 已含 body 不应重复拼，得 %q", got)
+	}
+}

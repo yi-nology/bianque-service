@@ -560,8 +560,31 @@ func (a *Adjudicator) RunVerdictJudge(ctx context.Context, sess *model.Session, 
 // （2026-09-15 终审修复），末了套 dispute 置信度钳制。
 func FinalizeWithPlan(judgeRep, plan, base *protocol.Report, recSource string) *protocol.Report {
 	final := MergeJudge(judgeRep, plan)
-	final.Evidence = append(append([]protocol.Evidence{}, base.Evidence...), final.Evidence...)
-	final.ExecutedSteps = append(append(protocol.StringList{}, base.ExecutedSteps...), final.ExecutedSteps...)
+	if base != nil {
+		final.Evidence = append(append([]protocol.Evidence{}, base.Evidence...), final.Evidence...)
+		final.ExecutedSteps = append(append(protocol.StringList{}, base.ExecutedSteps...), final.ExecutedSteps...)
+		// 诊断结论主体保留（r6 实弹组装语义）：终报结论位此前只留 plan/verify 产物
+		//（「处置验证通过…」或 heal-plan 失败兜底壳），base 聚合报告的诊断结论被整体
+		// 顶掉——zabbix 案用户看到「处置验证通过」却无处寻诊断结论，cross 案最终报告
+		// 只剩失败域壳。结论位 = 诊断结论在前 + 处置/验证结论在后（去重）。
+		final.Conclusion = joinConclusionKeepBody(base.Conclusion, final.Conclusion)
+	}
 	ApplyDisputeCap(final, judgeRep, recSource)
 	return final
+}
+
+// joinConclusionKeepBody 终报结论位拼接：body（诊断结论）在前，tail（处置/验证结论）
+// 在后；任一侧为空取另一侧，tail 已含 body 时不重复拼。
+func joinConclusionKeepBody(body, tail string) string {
+	b, t := strings.TrimSpace(body), strings.TrimSpace(tail)
+	switch {
+	case b == "":
+		return t
+	case t == "":
+		return b
+	case strings.Contains(t, b):
+		return t
+	default:
+		return b + "；" + t
+	}
 }

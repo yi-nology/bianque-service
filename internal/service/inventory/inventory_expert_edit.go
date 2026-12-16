@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
 	ekiterrors "github.com/oekit/pkg/errors"
 
@@ -171,4 +172,53 @@ func (s *InventorySvc) SetExpertContent(slug, agentYAML, prompt, operator string
 		"name": slug, "kind": "update", "pack": snap.Reg.PackOf(slug), "operator": operator,
 	})
 	return path.Join(strings.TrimSpace(def.BaseDir()), "agent.yaml"), nil
+}
+
+// DeleteExpert 删除平台级自定义角色（pack=_shared 的 _shared/<dir> 目录）：
+// 目录移入 experts/_trash/（可手工找回）→ reload 热生效；reload 失败移回并返回 400。
+// 等领域包角色与平台治理平铺定义（无 agent.yaml 目录）不可删除，避免误删核心包资产。
+func (s *InventorySvc) DeleteExpert(slug, operator string) (string, error) {
+	snap, def, err := s.expertSnapshotDef(slug)
+	if err != nil {
+		return "", err
+	}
+	base := strings.TrimSpace(def.BaseDir())
+	if snap.Reg.PackOf(slug) != "_shared" || !strings.HasPrefix(base, "_shared/") ||
+		strings.Contains(base, "..") || strings.Contains(base, "\\") {
+		return "", ekiterrors.NewBadRequestError("仅平台级自定义角色（_shared/<dir>）支持删除；领域包与平台治理角色不可删除")
+	}
+	if def.Locked() {
+		return "", ekiterrors.NewBadRequestError("基座锁定角色不可删除")
+	}
+	dirAbs := filepath.Join(s.expertsDir, filepath.FromSlash(base))
+	if _, err := os.Stat(filepath.Join(dirAbs, "agent.yaml")); err != nil {
+		return "", ekiterrors.NewBadRequestError("该角色不是接口创建的目录角色，不支持删除")
+	}
+	trashRoot := filepath.Join(s.expertsDir, "_trash")
+	trashName := fmt.Sprintf("expert-%s-%d", path.Base(base), time.Now().Unix())
+	trashAbs := filepath.Join(trashRoot, trashName)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := os.MkdirAll(trashRoot, 0o755); err != nil {
+		return "", ekiterrors.Wrap(err, "建回收目录失败")
+	}
+	if err := os.Rename(dirAbs, trashAbs); err != nil {
+		return "", ekiterrors.Wrap(err, "移入回收目录失败")
+	}
+	if s.reload != nil {
+		if err := s.reload(); err != nil {
+			_ = os.Rename(trashAbs, dirAbs)
+			if rerr := s.reload(); rerr != nil {
+				return "", ekiterrors.NewBadRequestError(fmt.Sprintf(
+					"删除已回滚，但重载仍失败（平台可能仍在旧视图）：%v", rerr))
+			}
+			return "", ekiterrors.NewBadRequestError(fmt.Sprintf(
+				"删除已回滚（平台仍在用旧视图），重载失败：%v", err))
+		}
+	}
+	s.emit(eventExpertDeleted, "info", map[string]any{
+		"name": slug, "kind": "delete", "pack": "_shared", "dir": path.Base(base), "operator": operator,
+	})
+	return path.Join("_trash", trashName), nil
 }

@@ -1857,3 +1857,8 @@ func _setexpertcontentMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _deleteexpertMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

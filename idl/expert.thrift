@@ -153,3 +153,13 @@ struct SetExpertContentView {
     1: string slug (api.json="slug")
     2: string path (api.json="path") // 相对 experts 根的落盘路径
 }
+
+// 删除平台级自定义角色（仅 pack=_shared 的 _shared/<dir>；目录移入 _trash 可手工找回）
+struct DeleteExpertReq {
+    1: string slug (api.json="slug")
+}
+
+struct DeleteExpertView {
+    1: string slug       (api.json="slug")
+    2: string trash_path (api.json="trash_path") // 相对 experts 根的回收路径
+}

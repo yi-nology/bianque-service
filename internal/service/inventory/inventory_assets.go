@@ -28,6 +28,7 @@ import (
 const (
 	eventExpertCreated = "expert_created"
 	eventExpertUpdated = "expert_updated"
+	eventExpertDeleted = "expert_deleted"
 	eventPackCreated   = "pack_created"
 )
 

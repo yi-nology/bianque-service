@@ -47,27 +47,29 @@ route_keywords: ["SRE 值班"]
 route_desc: "可靠性"
 `
 	return map[string]string{
-		"_shared/agents.yaml":            "api_version: 1\nroute_groups: [storage, container, system, security, tooling, knowledge, consulting]\n",
-		"_shared/scheduler.yaml":         "slug: workflow/ops-scheduler\nname: 调度\nlayer: primary\nkind: engine\ndispatch_allow: []\n",
-		"_shared/fault-diagnosis.yaml":   "slug: workflow/fault-diagnosis\nname: 故障诊断\nlayer: flow\nkind: engine\npluggable: false\n",
-		"_shared/heal-plan.yaml":         "slug: workflow/heal-plan\nname: 方案\nlayer: flow\nkind: engine\npluggable: false\n",
-		"_shared/heal-execute.yaml":      "slug: workflow/heal-execute\nname: 执行器\nlayer: flow\nkind: engine\npluggable: false\n",
-		"_shared/change-control.yaml":    "slug: compliance/change-control\nname: 变更管控\nlayer: governance\nkind: engine\npluggable: false\n",
-		"_shared/post-verify.yaml":       "slug: compliance/post-verify\nname: 处置验证\nlayer: governance\nkind: engine\npluggable: false\n",
-		"_shared/ask-ops.yaml":           "slug: platform/ask-ops\nname: 采集问答\nlayer: support\nkind: engine\npluggable: false\n",
-		"_shared/security-guard.yaml":    "slug: specialists/security-guard\nname: 安全\nlayer: expert\nkind: engine\npluggable: false\nroute_priority: P0\nroute_group: security\nroute_keywords: [入侵检测]\n",
-		"_shared/sre/agent.yaml":         sreYAML,
-		"_shared/sre/prompt.md":          "你是 SRE。",
-		"fixture-pack/pack.yaml":         "api_version: 1\nname: fixture-pack\nversion: 1.0.0\n",
-		"fixture-pack/patrol/agent.yaml": "slug: workflow/system-patrol\nname: 巡检\nlayer: flow\nkind: engine\npluggable: false\nroute_priority: P1\nroute_group: system\nroute_keywords: [全身体检]\n",
-		"fixture-pack/tune/agent.yaml":   "slug: specialists/tune\nname: 调优\nlayer: expert\nkind: engine\nroute_priority: P2\nroute_group: system\nroute_keywords: [性能调优]\n",
-		"fixture-pack/plan/agent.yaml":   "slug: specialists/plan\nname: 方案\nlayer: expert\nkind: engine\nroute_priority: P3\nroute_group: tooling\nroute_keywords: [修复方案]\n",
-		"fixture-pack/kb/agent.yaml":     "slug: specialists/kb\nname: 知识\nlayer: expert\nkind: engine\nroute_priority: P4\nroute_group: knowledge\nroute_keywords: [知识库检索]\n",
-		"fixture-pack/stub/agent.yaml":   "slug: specialists/stub-role\nname: 桩\nlayer: expert\nkind: stub\nroute_priority: P6\nroute_group: consulting\nroute_keywords: [桩角色触发]\n",
-		"fixture-pack/locked/agent.yaml": "slug: specialists/locked-role\nname: 锁定角色\nlayer: expert\nkind: llm\ntemperature: 0.2\nmax_iterations: 24\nprompt_file: prompt.md\npluggable: false\nroute_priority: P6\nroute_group: consulting\nroute_keywords: [锁定角色触发]\n",
-		"fixture-pack/locked/prompt.md":  "锁定。",
-		"fixture-pack/redis/agent.yaml":  "slug: specialists/redis-check\nname: Redis 检查\nlayer: expert\nkind: llm\ntemperature: 0.2\nmax_iterations: 24\nprompt_file: prompt.md\npluggable: true\nroute_priority: P6\nroute_group: storage\nroute_keywords: [redis慢查询]\n",
-		"fixture-pack/redis/prompt.md":   "你是 Redis 检查。",
+		"_shared/agents.yaml":              "api_version: 1\nroute_groups: [storage, container, system, security, tooling, knowledge, consulting]\n",
+		"_shared/scheduler.yaml":           "slug: workflow/ops-scheduler\nname: 调度\nlayer: primary\nkind: engine\ndispatch_allow: []\n",
+		"_shared/fault-diagnosis.yaml":     "slug: workflow/fault-diagnosis\nname: 故障诊断\nlayer: flow\nkind: engine\npluggable: false\n",
+		"_shared/heal-plan.yaml":           "slug: workflow/heal-plan\nname: 方案\nlayer: flow\nkind: engine\npluggable: false\n",
+		"_shared/heal-execute.yaml":        "slug: workflow/heal-execute\nname: 执行器\nlayer: flow\nkind: engine\npluggable: false\n",
+		"_shared/change-control.yaml":      "slug: compliance/change-control\nname: 变更管控\nlayer: governance\nkind: engine\npluggable: false\n",
+		"_shared/post-verify.yaml":         "slug: compliance/post-verify\nname: 处置验证\nlayer: governance\nkind: engine\npluggable: false\n",
+		"_shared/ask-ops.yaml":             "slug: platform/ask-ops\nname: 采集问答\nlayer: support\nkind: engine\npluggable: false\n",
+		"_shared/security-guard.yaml":      "slug: specialists/security-guard\nname: 安全\nlayer: expert\nkind: engine\npluggable: false\nroute_priority: P0\nroute_group: security\nroute_keywords: [入侵检测]\n",
+		"_shared/sre/agent.yaml":           sreYAML,
+		"_shared/sre/prompt.md":            "你是 SRE。",
+		"_shared/locked-shared/agent.yaml": "slug: specialists/locked-shared\nname: 锁定共享角色\nlayer: expert\nkind: llm\ntemperature: 0.2\nmax_iterations: 24\nprompt_file: prompt.md\npluggable: false\nroute_priority: P6\nroute_group: consulting\nroute_keywords: [锁定共享触发]\n",
+		"_shared/locked-shared/prompt.md":  "锁定共享。",
+		"fixture-pack/pack.yaml":           "api_version: 1\nname: fixture-pack\nversion: 1.0.0\n",
+		"fixture-pack/patrol/agent.yaml":   "slug: workflow/system-patrol\nname: 巡检\nlayer: flow\nkind: engine\npluggable: false\nroute_priority: P1\nroute_group: system\nroute_keywords: [全身体检]\n",
+		"fixture-pack/tune/agent.yaml":     "slug: specialists/tune\nname: 调优\nlayer: expert\nkind: engine\nroute_priority: P2\nroute_group: system\nroute_keywords: [性能调优]\n",
+		"fixture-pack/plan/agent.yaml":     "slug: specialists/plan\nname: 方案\nlayer: expert\nkind: engine\nroute_priority: P3\nroute_group: tooling\nroute_keywords: [修复方案]\n",
+		"fixture-pack/kb/agent.yaml":       "slug: specialists/kb\nname: 知识\nlayer: expert\nkind: engine\nroute_priority: P4\nroute_group: knowledge\nroute_keywords: [知识库检索]\n",
+		"fixture-pack/stub/agent.yaml":     "slug: specialists/stub-role\nname: 桩\nlayer: expert\nkind: stub\nroute_priority: P6\nroute_group: consulting\nroute_keywords: [桩角色触发]\n",
+		"fixture-pack/locked/agent.yaml":   "slug: specialists/locked-role\nname: 锁定角色\nlayer: expert\nkind: llm\ntemperature: 0.2\nmax_iterations: 24\nprompt_file: prompt.md\npluggable: false\nroute_priority: P6\nroute_group: consulting\nroute_keywords: [锁定角色触发]\n",
+		"fixture-pack/locked/prompt.md":    "锁定。",
+		"fixture-pack/redis/agent.yaml":    "slug: specialists/redis-check\nname: Redis 检查\nlayer: expert\nkind: llm\ntemperature: 0.2\nmax_iterations: 24\nprompt_file: prompt.md\npluggable: true\nroute_priority: P6\nroute_group: storage\nroute_keywords: [redis慢查询]\n",
+		"fixture-pack/redis/prompt.md":     "你是 Redis 检查。",
 	}
 }
 
@@ -230,5 +232,67 @@ func TestSetExpertContentPackExpert(t *testing.T) {
 	}
 	if path != "fixture-pack/redis/agent.yaml" {
 		t.Fatalf("path=%q", path)
+	}
+}
+
+func TestDeleteExpertMovesToTrash(t *testing.T) {
+	reloads := 0
+	inv, dir := newEditFixture(t, func() error { reloads++; return nil })
+	trashPath, err := inv.DeleteExpert("specialists/sre", "tester")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(trashPath, "_trash/expert-sre-") {
+		t.Fatalf("trashPath=%q", trashPath)
+	}
+	if reloads != 1 {
+		t.Fatalf("应触发一次 reload: %d", reloads)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "_shared", "sre")); !os.IsNotExist(err) {
+		t.Fatalf("原目录应已移走: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(trashPath), "agent.yaml")); err != nil {
+		t.Fatalf("回收目录应保留 agent.yaml: %v", err)
+	}
+}
+
+func TestDeleteExpertRejectsNonSharedAndLocked(t *testing.T) {
+	inv, dir := newEditFixture(t, nil)
+	for _, slug := range []string{
+		"specialists/redis-check",   // 领域包内专家
+		"workflow/ops-scheduler",    // 平台治理平铺定义
+		"specialists/locked-shared", // 平台级但基座锁定
+	} {
+		if _, err := inv.DeleteExpert(slug, "tester"); err == nil {
+			t.Fatalf("%s 应拒绝删除", slug)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "_shared", "sre", "agent.yaml")); err != nil {
+		t.Fatalf("拒绝删除不应影响其他角色: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "_shared", "locked-shared", "agent.yaml")); err != nil {
+		t.Fatalf("锁定角色目录应保留: %v", err)
+	}
+}
+
+func TestDeleteExpertRollsBackOnReloadFailure(t *testing.T) {
+	calls := 0
+	inv, dir := newEditFixture(t, func() error {
+		calls++
+		if calls == 1 {
+			return errors.New("重载失败")
+		}
+		return nil
+	})
+	_, err := inv.DeleteExpert("specialists/sre", "tester")
+	var be *ekiterrors.BizError
+	if !errors.As(err, &be) || be.HTTPCode != 400 {
+		t.Fatalf("reload 失败应 400: %T %v", err, err)
+	}
+	if calls != 2 {
+		t.Fatalf("应 reload 两次（删除后 + 回滚后）: %d", calls)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "_shared", "sre", "agent.yaml")); err != nil {
+		t.Fatalf("回滚后目录应恢复: %v", err)
 	}
 }

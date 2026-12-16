@@ -250,3 +250,24 @@ func (expertsHandlers) SetExpertContent(ctx context.Context, c *app.RequestConte
 	}
 	mw.SuccessResp(c, &expert.SetExpertContentView{Slug: req.Slug, Path: path})
 }
+
+// DeleteExpert 删除平台级自定义角色（目录移入 _trash + reload 热生效）。
+func (expertsHandlers) DeleteExpert(ctx context.Context, c *app.RequestContext) {
+	if !requirePerm(ctx, c, bianqueauth.PermExpertManage) {
+		return
+	}
+	var req expert.DeleteExpertReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if strings.TrimSpace(req.Slug) == "" {
+		codedRespOfStatus(c, 400, "缺少角色 slug")
+		return
+	}
+	trashPath, err := deps.Inventory.DeleteExpert(req.Slug, operatorOf(c))
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &expert.DeleteExpertView{Slug: req.Slug, TrashPath: trashPath})
+}

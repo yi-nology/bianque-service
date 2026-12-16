@@ -312,6 +312,8 @@ type BianqueAPI interface {
 	SetExpertContent(ctx context.Context, req *expert.SetExpertContentReq) (r *expert.SetExpertContentView, err error)
 	// 删除平台级自定义角色（目录移入 _trash + reload 热生效；失败自动回滚）
 	DeleteExpert(ctx context.Context, req *expert.DeleteExpertReq) (r *expert.DeleteExpertView, err error)
+	// 角色定义历史版本列表（编辑保存自动归档旧版本；新→旧；最多保留 20 个）
+	GetExpertRevisions(ctx context.Context, req *expert.GetExpertRevisionsReq) (r *expert.ExpertRevisionsView, err error)
 	// 技能名册（独立管理：元数据+mode+来源+被引用专家）
 	ListSkills(ctx context.Context) (r *skill.ListSkillsView, err error)
 	// 技能注入模式切换（写回 SKILL.md frontmatter + 自动重载）
@@ -1694,6 +1696,15 @@ func (p *BianqueAPIClient) DeleteExpert(ctx context.Context, req *expert.DeleteE
 	_args.Req = req
 	var _result BianqueAPIDeleteExpertResult
 	if err = p.Client_().Call(ctx, "DeleteExpert", &_args, &_result); err != nil {
+		return
+	}
+	return _result.GetSuccess(), nil
+}
+func (p *BianqueAPIClient) GetExpertRevisions(ctx context.Context, req *expert.GetExpertRevisionsReq) (r *expert.ExpertRevisionsView, err error) {
+	var _args BianqueAPIGetExpertRevisionsArgs
+	_args.Req = req
+	var _result BianqueAPIGetExpertRevisionsResult
+	if err = p.Client_().Call(ctx, "GetExpertRevisions", &_args, &_result); err != nil {
 		return
 	}
 	return _result.GetSuccess(), nil
@@ -3244,6 +3255,7 @@ func NewBianqueAPIProcessor(handler BianqueAPI) *BianqueAPIProcessor {
 	self.AddToProcessorMap("GetExpertContent", &bianqueAPIProcessorGetExpertContent{handler: handler})
 	self.AddToProcessorMap("SetExpertContent", &bianqueAPIProcessorSetExpertContent{handler: handler})
 	self.AddToProcessorMap("DeleteExpert", &bianqueAPIProcessorDeleteExpert{handler: handler})
+	self.AddToProcessorMap("GetExpertRevisions", &bianqueAPIProcessorGetExpertRevisions{handler: handler})
 	self.AddToProcessorMap("ListSkills", &bianqueAPIProcessorListSkills{handler: handler})
 	self.AddToProcessorMap("SetSkillMode", &bianqueAPIProcessorSetSkillMode{handler: handler})
 	self.AddToProcessorMap("GetSkillContent", &bianqueAPIProcessorGetSkillContent{handler: handler})
@@ -8831,6 +8843,54 @@ func (p *bianqueAPIProcessorDeleteExpert) Process(ctx context.Context, seqId int
 		result.Success = retval
 	}
 	if err2 = oprot.WriteMessageBegin("DeleteExpert", thrift.REPLY, seqId); err2 != nil {
+		err = err2
+	}
+	if err2 = result.Write(oprot); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.WriteMessageEnd(); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.Flush(ctx); err == nil && err2 != nil {
+		err = err2
+	}
+	if err != nil {
+		return
+	}
+	return true, err
+}
+
+type bianqueAPIProcessorGetExpertRevisions struct {
+	handler BianqueAPI
+}
+
+func (p *bianqueAPIProcessorGetExpertRevisions) Process(ctx context.Context, seqId int32, iprot, oprot thrift.TProtocol) (success bool, err thrift.TException) {
+	args := BianqueAPIGetExpertRevisionsArgs{}
+	if err = args.Read(iprot); err != nil {
+		iprot.ReadMessageEnd()
+		x := thrift.NewTApplicationException(thrift.PROTOCOL_ERROR, err.Error())
+		oprot.WriteMessageBegin("GetExpertRevisions", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return false, err
+	}
+
+	iprot.ReadMessageEnd()
+	var err2 error
+	result := BianqueAPIGetExpertRevisionsResult{}
+	var retval *expert.ExpertRevisionsView
+	if retval, err2 = p.handler.GetExpertRevisions(ctx, args.Req); err2 != nil {
+		x := thrift.NewTApplicationException(thrift.INTERNAL_ERROR, "Internal error processing GetExpertRevisions: "+err2.Error())
+		oprot.WriteMessageBegin("GetExpertRevisions", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return true, err2
+	} else {
+		result.Success = retval
+	}
+	if err2 = oprot.WriteMessageBegin("GetExpertRevisions", thrift.REPLY, seqId); err2 != nil {
 		err = err2
 	}
 	if err2 = result.Write(oprot); err == nil && err2 != nil {
@@ -48909,6 +48969,300 @@ func (p *BianqueAPIDeleteExpertResult) String() string {
 		return "<nil>"
 	}
 	return fmt.Sprintf("BianqueAPIDeleteExpertResult(%+v)", *p)
+
+}
+
+type BianqueAPIGetExpertRevisionsArgs struct {
+	Req *expert.GetExpertRevisionsReq `thrift:"req,1"`
+}
+
+func NewBianqueAPIGetExpertRevisionsArgs() *BianqueAPIGetExpertRevisionsArgs {
+	return &BianqueAPIGetExpertRevisionsArgs{}
+}
+
+func (p *BianqueAPIGetExpertRevisionsArgs) InitDefault() {
+}
+
+var BianqueAPIGetExpertRevisionsArgs_Req_DEFAULT *expert.GetExpertRevisionsReq
+
+func (p *BianqueAPIGetExpertRevisionsArgs) GetReq() (v *expert.GetExpertRevisionsReq) {
+	if !p.IsSetReq() {
+		return BianqueAPIGetExpertRevisionsArgs_Req_DEFAULT
+	}
+	return p.Req
+}
+
+var fieldIDToName_BianqueAPIGetExpertRevisionsArgs = map[int16]string{
+	1: "req",
+}
+
+func (p *BianqueAPIGetExpertRevisionsArgs) IsSetReq() bool {
+	return p.Req != nil
+}
+
+func (p *BianqueAPIGetExpertRevisionsArgs) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPIGetExpertRevisionsArgs[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPIGetExpertRevisionsArgs) ReadField1(iprot thrift.TProtocol) error {
+	_field := expert.NewGetExpertRevisionsReq()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Req = _field
+	return nil
+}
+
+func (p *BianqueAPIGetExpertRevisionsArgs) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("GetExpertRevisions_args"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPIGetExpertRevisionsArgs) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("req", thrift.STRUCT, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := p.Req.Write(oprot); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *BianqueAPIGetExpertRevisionsArgs) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPIGetExpertRevisionsArgs(%+v)", *p)
+
+}
+
+type BianqueAPIGetExpertRevisionsResult struct {
+	Success *expert.ExpertRevisionsView `thrift:"success,0,optional"`
+}
+
+func NewBianqueAPIGetExpertRevisionsResult() *BianqueAPIGetExpertRevisionsResult {
+	return &BianqueAPIGetExpertRevisionsResult{}
+}
+
+func (p *BianqueAPIGetExpertRevisionsResult) InitDefault() {
+}
+
+var BianqueAPIGetExpertRevisionsResult_Success_DEFAULT *expert.ExpertRevisionsView
+
+func (p *BianqueAPIGetExpertRevisionsResult) GetSuccess() (v *expert.ExpertRevisionsView) {
+	if !p.IsSetSuccess() {
+		return BianqueAPIGetExpertRevisionsResult_Success_DEFAULT
+	}
+	return p.Success
+}
+
+var fieldIDToName_BianqueAPIGetExpertRevisionsResult = map[int16]string{
+	0: "success",
+}
+
+func (p *BianqueAPIGetExpertRevisionsResult) IsSetSuccess() bool {
+	return p.Success != nil
+}
+
+func (p *BianqueAPIGetExpertRevisionsResult) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 0:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField0(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPIGetExpertRevisionsResult[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPIGetExpertRevisionsResult) ReadField0(iprot thrift.TProtocol) error {
+	_field := expert.NewExpertRevisionsView()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Success = _field
+	return nil
+}
+
+func (p *BianqueAPIGetExpertRevisionsResult) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("GetExpertRevisions_result"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField0(oprot); err != nil {
+			fieldId = 0
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPIGetExpertRevisionsResult) writeField0(oprot thrift.TProtocol) (err error) {
+	if p.IsSetSuccess() {
+		if err = oprot.WriteFieldBegin("success", thrift.STRUCT, 0); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := p.Success.Write(oprot); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 end error: ", p), err)
+}
+
+func (p *BianqueAPIGetExpertRevisionsResult) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPIGetExpertRevisionsResult(%+v)", *p)
 
 }
 

@@ -1856,3 +1856,9 @@ func SetExpertContent(ctx context.Context, c *app.RequestContext) {
 func DeleteExpert(ctx context.Context, c *app.RequestContext) {
 	expertsHandlers{}.DeleteExpert(ctx, c)
 }
+
+// GetExpertRevisions .
+// @router /api/v1/experts/revisions [GET]
+func GetExpertRevisions(ctx context.Context, c *app.RequestContext) {
+	expertsHandlers{}.GetExpertRevisions(ctx, c)
+}

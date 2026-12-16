@@ -163,3 +163,21 @@ struct DeleteExpertView {
     1: string slug       (api.json="slug")
     2: string trash_path (api.json="trash_path") // 相对 experts 根的回收路径
 }
+
+// ── 角色定义版本历史（编辑保存自动归档旧版本；最多保留 20 个）──
+
+struct GetExpertRevisionsReq {
+    1: string slug (api.query="slug")
+}
+
+struct ExpertRevisionView {
+    1: string id         (api.json="id")
+    2: string created_at (api.json="created_at")
+    3: string content    (api.json="content") // 该版本 agent.yaml 全文
+    4: string prompt     (api.json="prompt")  // 该版本提示词全文
+}
+
+struct ExpertRevisionsView {
+    1: string slug                          (api.json="slug")
+    2: list<ExpertRevisionView> revisions   (api.json="revisions") // 新→旧
+}

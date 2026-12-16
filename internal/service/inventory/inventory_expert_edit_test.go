@@ -296,3 +296,54 @@ func TestDeleteExpertRollsBackOnReloadFailure(t *testing.T) {
 		t.Fatalf("回滚后目录应恢复: %v", err)
 	}
 }
+
+func TestExpertRevisionsArchivedOnUpdate(t *testing.T) {
+	inv, _ := newEditFixture(t, nil)
+	got, err := inv.ExpertContent("specialists/sre")
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated := strings.Replace(got.Content, "name: SRE 运维工程师", "name: SRE v2", 1)
+	if _, err := inv.SetExpertContent("specialists/sre", updated, "提示词 v2", "tester"); err != nil {
+		t.Fatal(err)
+	}
+	revs, err := inv.ListExpertRevisions("specialists/sre")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(revs) != 1 {
+		t.Fatalf("应有一个历史版本: %d", len(revs))
+	}
+	if !strings.Contains(revs[0].Content, "name: SRE 运维工程师") || revs[0].Prompt != "你是 SRE。" {
+		t.Fatalf("历史内容不符: %+v", revs[0])
+	}
+	if revs[0].CreatedAt == "" {
+		t.Fatal("created_at 为空")
+	}
+
+	updated2 := strings.Replace(updated, "name: SRE v2", "name: SRE v3", 1)
+	if _, err := inv.SetExpertContent("specialists/sre", updated2, "提示词 v3", "tester"); err != nil {
+		t.Fatal(err)
+	}
+	revs2, err := inv.ListExpertRevisions("specialists/sre")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(revs2) != 2 {
+		t.Fatalf("应有两个历史版本: %d", len(revs2))
+	}
+	if !strings.Contains(revs2[0].Content, "name: SRE v2") || revs2[0].Prompt != "提示词 v2" {
+		t.Fatalf("最新历史应为 v2: %+v", revs2[0])
+	}
+	if !strings.Contains(revs2[1].Content, "name: SRE 运维工程师") {
+		t.Fatalf("次新历史应为原版: %+v", revs2[1])
+	}
+
+	empty, err := inv.ListExpertRevisions("specialists/redis-check")
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("无历史应返回空列表: %v %v", empty, err)
+	}
+	if _, err := inv.ListExpertRevisions("specialists/ghost"); err == nil {
+		t.Fatal("未知角色应报错")
+	}
+}

@@ -99,6 +99,7 @@ func Register(r *server.Hertz) {
 			_experts.POST("/delete", append(_deleteexpertMw(), bianque.DeleteExpert)...)
 			_experts.POST("/enabled", append(_setexpertenabledMw(), bianque.SetExpertEnabled)...)
 			_experts.POST("/reload", append(_reloadexpertsMw(), bianque.ReloadExperts)...)
+			_experts.GET("/revisions", append(_getexpertrevisionsMw(), bianque.GetExpertRevisions)...)
 			_experts.POST("/skills", append(_setexpertskillsMw(), bianque.SetExpertSkills)...)
 			_experts.GET("/soul", append(_getexpertsoulMw(), bianque.GetExpertSoul)...)
 			_v1.POST("/experts", append(_createexpertMw(), bianque.CreateExpert)...)
@@ -136,8 +137,9 @@ func Register(r *server.Hertz) {
 			_overview.GET("/usage-report", append(_getusagereportMw(), bianque.GetUsageReport)...)
 			// 手写路由（IDL 未声明；事件流按会话逐条 SSE，非总览视图）。hz update 只认
 			// IDL 声明 ⇒ 每次 idl-gen 都会删掉本行；契约门禁 TestHandWrittenRoutesRegistered
-			// 会当场抓红。已复发 27 次（批421/610/644/648/681/701/702/B1/B4/B5/0.11-0.23/
-			// 角色编辑轮 2026-12-15 / 角色删除轮 2026-12-15），救援时按标记 grep 直达现场。
+			// 会当场抓红。已复发 28 次（批421/610/644/648/681/701/702/B1/B4/B5/0.11-0.23/
+			// 角色编辑轮 2026-12-15 / 角色删除轮 2026-12-15 / 版本历史轮 2026-12-16），
+			// 救援时按标记 grep 直达现场。
 			// DO NOT DELETE: HANDWRITTEN_ROUTE get /api/v1/overview/activity
 			_overview.GET("/activity", append(_getoverviewactivityMw(), bianque.GetOverviewActivity)...)
 			_v1.POST("/packs", append(_createpackMw(), bianque.CreatePack)...)

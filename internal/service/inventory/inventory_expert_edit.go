@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -15,6 +16,62 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 )
+
+const (
+	expertRevisionTimeLayout = "20060102-150405.000000000"
+	expertRevisionMaxKeep    = 20
+)
+
+// ExpertRevision 角色历史版本（每次 SetExpertContent 保存前归档旧 agent.yaml + 提示词）。
+type ExpertRevision struct {
+	ID        string
+	CreatedAt string
+	Content   string
+	Prompt    string
+}
+
+// expertRevisionKey slug → 历史目录名（防路径分隔/遍历；仅内部目录使用）。
+func expertRevisionKey(slug string) string {
+	r := strings.NewReplacer("/", "__", "\\", "__", "..", "_", string(os.PathSeparator), "__")
+	return r.Replace(slug)
+}
+
+// archiveExpertRevision 归档旧版本（保留最近 expertRevisionMaxKeep 个；dir 按 revID 字典序）。
+func (s *InventorySvc) archiveExpertRevision(slug string, agentRaw, promptRaw []byte) error {
+	root := filepath.Join(s.expertsDir, "_revisions", expertRevisionKey(slug))
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return ekiterrors.Wrap(err, "建历史版本目录失败")
+	}
+	revID := time.Now().Format(expertRevisionTimeLayout)
+	revDir := filepath.Join(root, revID)
+	if err := os.MkdirAll(revDir, 0o755); err != nil {
+		return ekiterrors.Wrap(err, "建历史版本目录失败")
+	}
+	if err := writeFileAtomic(filepath.Join(revDir, "agent.yaml"), agentRaw); err != nil {
+		_ = os.RemoveAll(revDir)
+		return ekiterrors.Wrap(err, "归档历史 agent.yaml 失败")
+	}
+	if err := writeFileAtomic(filepath.Join(revDir, "prompt.md"), promptRaw); err != nil {
+		_ = os.RemoveAll(revDir)
+		return ekiterrors.Wrap(err, "归档历史提示词失败")
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil
+	}
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if e.IsDir() {
+			names = append(names, e.Name())
+		}
+	}
+	sort.Strings(names)
+	for len(names) > expertRevisionMaxKeep {
+		_ = os.RemoveAll(filepath.Join(root, names[0]))
+		names = names[1:]
+	}
+	return nil
+}
 
 // ExpertContent 角色定义只读视图（agent.yaml + 提示词 + 可编辑性）。
 type ExpertContent struct {
@@ -144,6 +201,9 @@ func (s *InventorySvc) SetExpertContent(slug, agentYAML, prompt, operator string
 	if err != nil {
 		return "", ekiterrors.Wrapf(err, "读取原提示词失败")
 	}
+	if err := s.archiveExpertRevision(slug, oldAgent, oldPrompt); err != nil {
+		return "", err
+	}
 	restore := func() {
 		_ = writeFileAtomic(agentAbs, oldAgent)
 		_ = writeFileAtomic(promptAbs, oldPrompt)
@@ -172,6 +232,44 @@ func (s *InventorySvc) SetExpertContent(slug, agentYAML, prompt, operator string
 		"name": slug, "kind": "update", "pack": snap.Reg.PackOf(slug), "operator": operator,
 	})
 	return path.Join(strings.TrimSpace(def.BaseDir()), "agent.yaml"), nil
+}
+
+// ListExpertRevisions 读取角色历史版本（新→旧；无历史返回空列表）。
+func (s *InventorySvc) ListExpertRevisions(slug string) ([]ExpertRevision, error) {
+	if _, _, err := s.expertSnapshotDef(slug); err != nil {
+		return nil, err
+	}
+	root := filepath.Join(s.expertsDir, "_revisions", expertRevisionKey(slug))
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return []ExpertRevision{}, nil
+		}
+		return nil, ekiterrors.Wrap(err, "读取历史版本目录失败")
+	}
+	ids := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if e.IsDir() {
+			ids = append(ids, e.Name())
+		}
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(ids)))
+	out := make([]ExpertRevision, 0, len(ids))
+	for _, id := range ids {
+		raw, err := os.ReadFile(filepath.Join(root, id, "agent.yaml"))
+		if err != nil {
+			continue
+		}
+		promptRaw, _ := os.ReadFile(filepath.Join(root, id, "prompt.md"))
+		created := id
+		if t, err := time.Parse(expertRevisionTimeLayout, id); err == nil {
+			created = t.Format("2006-01-02 15:04:05")
+		}
+		out = append(out, ExpertRevision{
+			ID: id, CreatedAt: created, Content: string(raw), Prompt: string(promptRaw),
+		})
+	}
+	return out, nil
 }
 
 // DeleteExpert 删除平台级自定义角色（pack=_shared 的 _shared/<dir> 目录）：

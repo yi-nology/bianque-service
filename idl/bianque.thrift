@@ -385,6 +385,9 @@ service BianqueAPI {
     // 删除平台级自定义角色（目录移入 _trash + reload 热生效；失败自动回滚）
     expert.DeleteExpertView DeleteExpert(1: expert.DeleteExpertReq req) (api.post="/api/v1/experts/delete")
 
+    // 角色定义历史版本列表（编辑保存自动归档旧版本；新→旧；最多保留 20 个）
+    expert.ExpertRevisionsView GetExpertRevisions(1: expert.GetExpertRevisionsReq req) (api.get="/api/v1/experts/revisions")
+
     // 技能名册（独立管理：元数据+mode+来源+被引用专家）
     skill.ListSkillsView ListSkills() (api.get="/api/v1/skills")
 

@@ -271,3 +271,29 @@ func (expertsHandlers) DeleteExpert(ctx context.Context, c *app.RequestContext) 
 	}
 	mw.SuccessResp(c, &expert.DeleteExpertView{Slug: req.Slug, TrashPath: trashPath})
 }
+
+// GetExpertRevisions 角色定义历史版本列表（编辑保存自动归档旧版本；新→旧）。
+func (expertsHandlers) GetExpertRevisions(ctx context.Context, c *app.RequestContext) {
+	if !requirePerm(ctx, c, bianqueauth.PermExpertManage) {
+		return
+	}
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	var req expert.GetExpertRevisionsReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	rows, err := deps.Inventory.ListExpertRevisions(req.Slug)
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	revs := make([]*expert.ExpertRevisionView, 0, len(rows))
+	for _, r := range rows {
+		revs = append(revs, &expert.ExpertRevisionView{
+			ID: r.ID, CreatedAt: r.CreatedAt, Content: r.Content, Prompt: r.Prompt,
+		})
+	}
+	mw.SuccessResp(c, &expert.ExpertRevisionsView{Slug: req.Slug, Revisions: revs})
+}

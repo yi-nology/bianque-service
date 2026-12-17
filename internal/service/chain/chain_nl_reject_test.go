@@ -90,6 +90,18 @@ func TestChainNlErrSurface(t *testing.T) {
 			svc.SetNlRoster(func() []string { return []string{"ops-expert"} })
 			return svc.NlDraft(context.Background(), "编排个巡检")
 		}, 500, "生成失败（LLM 调用）", errLLM},
+		{"修改空指令=400", func() (ChainNlDraft, error) {
+			return (&ChainSvc{}).NlDraftModify(context.Background(), "  ", "version: 3\nslug: workflow/custom/demo\n")
+		}, 400, "请输入修改指令", nil},
+		{"修改缺 base=400", func() (ChainNlDraft, error) {
+			return (&ChainSvc{}).NlDraftModify(context.Background(), "加一个审批节点", "  ")
+		}, 400, "缺少现有工作流 YAML", nil},
+		{"修改 base 解析失败=400", func() (ChainNlDraft, error) {
+			return (&ChainSvc{}).NlDraftModify(context.Background(), "加一个审批节点", "version: [bad")
+		}, 400, "现有工作流 YAML 无法解析", nil},
+		{"修改未装配=503", func() (ChainNlDraft, error) {
+			return (&ChainSvc{}).NlDraftModify(context.Background(), "加一个审批节点", "version: 3\nslug: workflow/custom/demo\n")
+		}, 503, "自然语言创建未装配", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := tc.call()

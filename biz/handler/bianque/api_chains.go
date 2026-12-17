@@ -341,6 +341,17 @@ func (chainsHandlers) NlChainDraft(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
+	// 编辑态 AI 修改（LoopForge designer AI 编排对齐）：base_yaml 非空=基于现有工作流修改，
+	// 输出完整修改稿并过同一套 ValidateSpec；不做同名查重（保持原 slug）。
+	if req.BaseYaml != nil && strings.TrimSpace(*req.BaseYaml) != "" {
+		d, err := deps.Chains.NlDraftModify(ctx, req.Text, *req.BaseYaml)
+		if err != nil {
+			failCoded(ctx, c, err)
+			return
+		}
+		mw.SuccessResp(c, &chain.ChainNlDraftView{Ok: d.OK, SpecYaml: d.SpecYAML, Issues: d.Issues, Message: d.Message})
+		return
+	}
 	// 报告模式（批三百零四，R7「交接」件）：session_id 非空=评估报告→链草稿预填——
 	// 会话面走 sessGuard（可见性同 GetSession），素材=终报机读面服务端直读（不回传
 	// 前端再上传，少一跳也少一个注入面）。

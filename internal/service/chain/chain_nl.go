@@ -157,6 +157,104 @@ func (s *ChainSvc) nlGenerate(ctx context.Context, userText string) (ChainNlDraf
 	return ChainNlDraft{OK: true, SpecYAML: specYAML}, nil
 }
 
+// ── 编辑态 AI 修改（LoopForge designer AI 编排对齐）：现有工作流 YAML + 修改指令 → 完整修改稿 ──
+
+const chainNlModifyPrompt = `你是运维平台的工作流编排助手。用户已有一条工作流 spec YAML（v3 图模型），现在要按指令修改它。请基于「现有工作流 YAML」和用户的修改指令，输出**修改后的完整工作流 spec YAML**，只输出 YAML 文本，不要解释、不要 markdown 代码块。
+
+修改原则：
+- 保持现有 slug 不变；未涉及的节点/边尽量原样保留；只改用户要求的部分
+- 新增节点用未占用的 id（n1、n2… 顺延）；edges 必须显式列出；至少一个入口，每个节点可达
+- condition 必须有 id 为 default 的兜底分支；when 是结构体 {field, op, value}，field 只能 confidence|has_exec_advice|keyword
+- 专家 slug 只能从下方名册里选，禁止编造；工具节点的 tool 必须是平台 MCP 工具
+- 用户要求不明确时按最小改动原则处理
+
+可用专家名册（slug — 名称）：
+%s`
+
+const chainNlModifyUser = `现有工作流 YAML：
+<existing_flow>
+%s
+</existing_flow>
+
+用户修改指令：%s`
+
+const chainNlModifyRepairUser = `你刚才基于现有工作流生成的修改稿未通过平台校验。请修正全部问题后输出完整修正版 YAML——只输出 YAML 文本，不要解释、不要 markdown 代码块；保持用户修改意图与 slug 不变；专家 slug 只能从名册里选。
+
+现有工作流 YAML：
+<existing_flow>
+%s
+</existing_flow>
+
+用户修改指令：%s
+
+未过校验的草稿：
+%s
+
+校验失败清单（逐条修正）：
+%s`
+
+// NlDraftModify 编辑态 AI 修改：基于现有工作流 YAML 与用户指令 → 完整修改稿 → ValidateSpec。
+func (s *ChainSvc) NlDraftModify(ctx context.Context, text, baseYAML string) (ChainNlDraft, error) {
+	text = strings.TrimSpace(text)
+	baseYAML = strings.TrimSpace(baseYAML)
+	if text == "" {
+		return ChainNlDraft{}, ekiterrors.NewBadRequestError("请输入修改指令")
+	}
+	if n := len([]rune(text)); n > 1000 {
+		return ChainNlDraft{}, ekiterrors.NewBadRequestError(fmt.Sprintf("修改指令过长（%d 字），请压到 1000 字以内", n))
+	}
+	if baseYAML == "" {
+		return ChainNlDraft{}, ekiterrors.NewBadRequestError("缺少现有工作流 YAML（base_yaml）")
+	}
+	if len(baseYAML) > 256<<10 {
+		return ChainNlDraft{}, ekiterrors.NewBadRequestError("现有工作流 YAML 过大（>256KB）")
+	}
+	var probe map[string]any
+	if err := yaml.Unmarshal([]byte(baseYAML), &probe); err != nil {
+		return ChainNlDraft{}, ekiterrors.NewBadRequestError("现有工作流 YAML 无法解析: " + err.Error())
+	}
+	return s.nlModifyGenerate(ctx, text, baseYAML)
+}
+
+func (s *ChainSvc) nlModifyGenerate(ctx context.Context, text, baseYAML string) (ChainNlDraft, error) {
+	if s.nlLLM == nil || s.nlRoster == nil {
+		return ChainNlDraft{}, ekiterrors.NewBizErrorWithStatus(503, 503, "自然语言创建未装配（LLM/名册缺失），请联系管理员")
+	}
+	roster := s.nlRoster()
+	if len(roster) == 0 {
+		return ChainNlDraft{}, ekiterrors.NewBizErrorWithStatus(503, 503, "专家名册为空，无法生成编排")
+	}
+	mdl := s.nlLLM.For(chainNlModelSlug)
+	sys := fmt.Sprintf(chainNlModifyPrompt, strings.Join(roster, "\n"))
+	resp, err := mdl.Generate(ctx, []*einoschema.Message{
+		{Role: einoschema.System, Content: sys},
+		{Role: einoschema.User, Content: fmt.Sprintf(chainNlModifyUser, baseYAML, text)},
+	})
+	if err != nil {
+		return ChainNlDraft{}, ekiterrors.WrapBizErrorWithStatus(500, 500, fmt.Sprintf("生成失败（LLM 调用）: %v", err), err)
+	}
+	specYAML := common.StripYAMLFence(resp.Content)
+	_, issues := s.nlValidate(specYAML)
+	if len(issues) > 0 {
+		if repaired, rerr := mdl.Generate(ctx, []*einoschema.Message{
+			{Role: einoschema.System, Content: sys},
+			{Role: einoschema.User, Content: fmt.Sprintf(chainNlModifyRepairUser, baseYAML, text, specYAML, strings.Join(issues, "\n"))},
+		}); rerr == nil {
+			yaml2 := common.StripYAMLFence(repaired.Content)
+			_, issues2 := s.nlValidate(yaml2)
+			if len(issues2) == 0 {
+				specYAML, issues = yaml2, nil
+			} else {
+				issues = issues2
+			}
+		}
+	}
+	if len(issues) > 0 {
+		return ChainNlDraft{Issues: issues, Message: "生成的修改稿未过校验（已自动重试一次仍未过），可按问题清单修改指令后重试"}, nil
+	}
+	return ChainNlDraft{OK: true, SpecYAML: specYAML}, nil
+}
+
 // ── 评估报告→链草稿预填（批三百零四，R7 余项「交接」件）──
 //
 // 通用轨评估会话产出改法建议/拍板点 → 「生成工作流草稿」→ nl-draft 笼子（LLM 起草+

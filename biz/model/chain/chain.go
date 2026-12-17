@@ -3835,6 +3835,8 @@ type ChainNlDraftReq struct {
 	Text string `thrift:"text,1,required" form:"text,required" json:"text,required" query:"text,required"`
 	// 批三百零四：评估报告→链草稿预填（非空=报告模式，text 仅作补充指示）
 	SessionID *string `thrift:"session_id,2,optional" form:"session_id" json:"session_id,omitempty" query:"session_id"`
+	// 编辑态 AI 修改：现有工作流 YAML（非空=修改模式，输出完整修改稿；不做同名查重）
+	BaseYaml *string `thrift:"base_yaml,3,optional" form:"base_yaml" json:"base_yaml,omitempty" query:"base_yaml"`
 }
 
 func NewChainNlDraftReq() *ChainNlDraftReq {
@@ -3857,13 +3859,27 @@ func (p *ChainNlDraftReq) GetSessionID() (v string) {
 	return *p.SessionID
 }
 
+var ChainNlDraftReq_BaseYaml_DEFAULT string
+
+func (p *ChainNlDraftReq) GetBaseYaml() (v string) {
+	if !p.IsSetBaseYaml() {
+		return ChainNlDraftReq_BaseYaml_DEFAULT
+	}
+	return *p.BaseYaml
+}
+
 var fieldIDToName_ChainNlDraftReq = map[int16]string{
 	1: "text",
 	2: "session_id",
+	3: "base_yaml",
 }
 
 func (p *ChainNlDraftReq) IsSetSessionID() bool {
 	return p.SessionID != nil
+}
+
+func (p *ChainNlDraftReq) IsSetBaseYaml() bool {
+	return p.BaseYaml != nil
 }
 
 func (p *ChainNlDraftReq) Read(iprot thrift.TProtocol) (err error) {
@@ -3898,6 +3914,14 @@ func (p *ChainNlDraftReq) Read(iprot thrift.TProtocol) (err error) {
 		case 2:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 3:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField3(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -3960,6 +3984,17 @@ func (p *ChainNlDraftReq) ReadField2(iprot thrift.TProtocol) error {
 	p.SessionID = _field
 	return nil
 }
+func (p *ChainNlDraftReq) ReadField3(iprot thrift.TProtocol) error {
+
+	var _field *string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.BaseYaml = _field
+	return nil
+}
 
 func (p *ChainNlDraftReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -3973,6 +4008,10 @@ func (p *ChainNlDraftReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField2(oprot); err != nil {
 			fieldId = 2
+			goto WriteFieldError
+		}
+		if err = p.writeField3(oprot); err != nil {
+			fieldId = 3
 			goto WriteFieldError
 		}
 	}
@@ -4027,6 +4066,25 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
+func (p *ChainNlDraftReq) writeField3(oprot thrift.TProtocol) (err error) {
+	if p.IsSetBaseYaml() {
+		if err = oprot.WriteFieldBegin("base_yaml", thrift.STRING, 3); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.BaseYaml); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
 }
 
 func (p *ChainNlDraftReq) String() string {

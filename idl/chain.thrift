@@ -96,6 +96,7 @@ struct ChainRunsView {
 struct ChainNlDraftReq {
     1: required string text (api.json="text") // 自然语言编排描述（≤1000 字；LLM 产草稿 YAML，不落库）
     2: optional string session_id (api.json="session_id") // 批三百零四：评估报告→链草稿预填（非空=报告模式，text 仅作补充指示）
+    3: optional string base_yaml (api.json="base_yaml") // 编辑态 AI 修改：现有工作流 YAML（非空=修改模式，输出完整修改稿；不做同名查重）
 }
 
 struct ChainNlDraftView {

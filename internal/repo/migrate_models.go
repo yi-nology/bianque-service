@@ -78,6 +78,7 @@ func migrateModels() []any {
 		&model.EngineSnapshot{},
 		&model.EngineEvent{},
 		&model.Requirement{},
+		&model.RequirementTrigger{},
 		&model.Project{},
 		&model.ChainRevision{},
 		&model.RSITask{},

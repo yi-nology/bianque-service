@@ -175,6 +175,8 @@ var registry = []Policy{
 	{Table: "bq_ticket_source", Shape: ShapeMemberOrGlobal},
 	{Table: "bq_credential", Shape: ShapeCredentialScope},
 	{Table: "bq_requirement", Shape: ShapeOwnerOrTeam},
+	// 需求自动派发触发配置（LoopForge「LOOP 触发」对齐）：全局行人人可见、团队行限本队成员。
+	{Table: "bq_requirement_trigger", Shape: ShapeMemberOrGlobal},
 	// 0.23 项目空间：creator 自有 + team_id 共享（可见性形状同需求域）。
 	{Table: "bq_project", Shape: ShapeOwnerOrTeam},
 	// M3-A 执行机器：管理面 admin-only（app 层 service 守卫 + RLS 双保险）。

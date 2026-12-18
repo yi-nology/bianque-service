@@ -49,12 +49,13 @@ type bgDeps struct {
 	approvals    *service.ApprovalSvc
 	dispatcher   *service.Dispatcher
 	autoSvc      *service.AutomationSvc
-	alerts       *service.AlertSvc    // 告警回写扫描（C1：callback_url 终态回推兜底）
-	notify       *service.Notifier    // 审批/自动化/身份违规共用同一无状态通知器
-	kbRescan     func()               // 知识索引全量刷新（local=Rescan 重建；milvus=目录逐文件重 Index，慢）
-	kbIndexFiles func(files []string) // 知识索引增量（milvus=逐文件 Index；local 忽略列表走全量）
-	nc           *nats.Conn           // nil = 未启用 NATS 外发
-	accessLog    *accesslog.Logger    // nil = 访问日志未启用（指标采样跳过）
+	reqSvc       *service.RequirementSvc // nil=未装配（需求自动派发触发跳过）
+	alerts       *service.AlertSvc       // 告警回写扫描（C1：callback_url 终态回推兜底）
+	notify       *service.Notifier       // 审批/自动化/身份违规共用同一无状态通知器
+	kbRescan     func()                  // 知识索引全量刷新（local=Rescan 重建；milvus=目录逐文件重 Index，慢）
+	kbIndexFiles func(files []string)    // 知识索引增量（milvus=逐文件 Index；local 忽略列表走全量）
+	nc           *nats.Conn              // nil = 未启用 NATS 外发
+	accessLog    *accesslog.Logger       // nil = 访问日志未启用（指标采样跳过）
 	obsCtx       context.Context
 	memory       *service.MemorySvc     // nil = 未装配（分层记忆蒸馏关闭；召回/工具面仍可用）
 	titleSvc     *service.TitleSvc      // nil = 未装配（会话标题自动生成关闭；批次二百九十七）
@@ -127,6 +128,20 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 			// FR-11/12 通知扫描兜底：实时入口建在有损总线上，丢帧在此补推（幂等靠
 			// outcome_notified_at）——与预约丢失的 SweepDue 兜底同构。
 			d.autoSvc.SweepUnnotifiedOutcomes(ctx, time.Now())
+		})
+	})
+	// 需求自动派发触发（LoopForge 定时任务「LOOP 触发」对齐）：30s 拍扫描到期配置。
+	// scope:replica — 天然多副本安全：next_run_at 条件更新认领唯一 winner；派发走
+	// RequirementSvc.Dispatch 治理链（建 chain 会话并回链，不绕过任何闸）。
+	app.GoBackground("requirement-trigger", func(ctx context.Context) {
+		ctx = tenant.WithoutScope(ctx) // 批733豁免：后台=跨用户治理面（触发配置受众是全库行）
+		loopTicker(ctx, 30*time.Second, func(ctx context.Context) {
+			if d.reqSvc == nil {
+				return
+			}
+			if err := d.reqSvc.RunTriggersDue(ctx); err != nil {
+				d.log.Errorf("需求自动派发扫描失败: %v", err)
+			}
 		})
 	})
 	// scope:leader — 连续失败健康扫描是全局副作用（通知+可选停用），多副本各跑一份 =

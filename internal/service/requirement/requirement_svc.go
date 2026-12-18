@@ -22,6 +22,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/oekit/gormx/tenant"
 	ekiterrors "github.com/oekit/pkg/errors"
@@ -61,6 +63,11 @@ type RequirementSvc struct {
 	chainRun func(ctx context.Context, slug, input, host, by string) (sessionID string, err error)
 	// chainVisible 模板可见性闸：平台/本队链可见可绑定（防绑他人团队链）。nil=未装配 503。
 	chainVisible func(ctx context.Context, slug string, v identity.Viewer) error
+	// now 时钟缝（触发扫描到期判定/测试注入；nil=time.Now）。
+	now func() time.Time
+	// triggerMu 触发扫描进程内串行（防手动扫描与到点扫描同进程并发双派发；
+	// 多副本由 next_run_at CAS 认领兜底）。
+	triggerMu sync.Mutex
 }
 
 // NewRequirementSvc builds the service; isolation mirrors SessionSvc wiring.

@@ -22,5 +22,6 @@ bq_im_channel
 bq_ticket_source
 bq_credential
 bq_requirement
+bq_requirement_trigger
 bq_project
 bq_runner

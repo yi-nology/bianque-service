@@ -22,7 +22,7 @@ func svcFixture(t *testing.T) (*RequirementSvc, *gorm.DB, context.Context) {
 	}
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&model.Requirement{}, &model.Session{}, &model.TeamMember{}, &model.Team{}); err != nil {
+	if err := db.AutoMigrate(&model.Requirement{}, &model.RequirementTrigger{}, &model.Session{}, &model.TeamMember{}, &model.Team{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	if err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS bq_requirement_source_identity ` +

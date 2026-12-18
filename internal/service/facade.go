@@ -137,6 +137,9 @@ type ExpertSvc = expert.ExpertSvc
 type FeedbackSvc = session.FeedbackSvc
 
 type RequirementSvc = requirement.RequirementSvc
+type RequirementTriggerInput = requirement.RequirementTriggerInput
+type RequirementTriggerRunResult = requirement.RequirementTriggerRunResult
+type RequirementTriggerDispatchItem = requirement.RequirementTriggerDispatchItem
 
 // RunnerSvc 执行机器登记面（M3-A）。
 type RunnerSvc = runner.RunnerSvc

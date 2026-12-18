@@ -156,3 +156,64 @@ struct DeliveryAnalyticsView {
     6: list<DeliveryChainRowView> by_chain   (api.json="by_chain")
     7: list<DeliveryDetailRowView> details   (api.json="details")
 }
+
+// ── 需求自动派发触发（LoopForge 定时任务「LOOP 触发」对齐，spec §6.3）──
+// 按 cron 扫描选定状态、尚无关联会话（未跑过 LOOP）的需求，优先用需求绑定模板、
+// 兜底用配置默认模板派发一次 chain 运行；每作用域（全局/团队）一份配置。
+
+struct RequirementTriggerView {
+    1: i64 id                       (api.json="id")
+    2: string team_id               (api.json="team_id")            // ''=全局（admin 管理）；非空=团队
+    3: bool enabled                 (api.json="enabled")
+    4: string cron_expr             (api.json="cron_expr")
+    5: list<string> statuses        (api.json="statuses")           // open|in_progress
+    6: string chain_slug            (api.json="chain_slug")         // 默认模板（需求绑定优先）
+    7: i32 max_dispatch             (api.json="max_dispatch")       // 单次最多派发 1..10
+    8: string next_run_at           (api.json="next_run_at")        // RFC3339；空=未计算
+    9: string last_run_at           (api.json="last_run_at")
+    10: string last_status          (api.json="last_status")        // success|failed|partial（空=从未运行）
+    11: string last_error           (api.json="last_error")
+    12: i32 last_scanned            (api.json="last_scanned")
+    13: i32 last_dispatched         (api.json="last_dispatched")
+    14: string updated_by           (api.json="updated_by")         // 最后保存人（到点以该身份执行）
+    15: string created_at           (api.json="created_at")
+    16: string updated_at           (api.json="updated_at")
+}
+
+struct RequirementTriggerList {
+    1: list<RequirementTriggerView> items (api.json="items")
+}
+
+struct UpsertRequirementTriggerReq {
+    1: string team_id               (api.json="team_id")            // ''=全局（仅 admin）；非空=团队 slug
+    2: bool enabled                 (api.json="enabled")
+    3: string cron_expr             (api.json="cron_expr")          // 5 字段或 @daily/@every 简语
+    4: list<string> statuses        (api.json="statuses")           // open|in_progress；空=open
+    5: optional string chain_slug   (api.json="chain_slug")         // 默认模板（可空=仅派发已绑定模板需求）
+    6: optional i32 max_dispatch    (api.json="max_dispatch")       // 1..10；缺省 10
+}
+
+struct RunRequirementTriggerReq {
+    1: i64 id                       (api.path="id")
+}
+
+struct DeleteRequirementTriggerReq {
+    1: i64 id                       (api.path="id")
+}
+
+struct RequirementTriggerDispatchedView {
+    1: i64 requirement_id           (api.json="requirement_id")
+    2: string title                 (api.json="title")
+    3: string chain_slug            (api.json="chain_slug")
+    4: string session_id            (api.json="session_id")
+}
+
+struct RequirementTriggerRunView {
+    1: RequirementTriggerView trigger (api.json="trigger")
+    2: i32 scanned                  (api.json="scanned")
+    3: i32 dispatched               (api.json="dispatched")
+    4: i32 skipped                  (api.json="skipped")
+    5: string status                (api.json="status")             // success|failed|partial
+    6: string error                 (api.json="error")
+    7: list<RequirementTriggerDispatchedView> items (api.json="items")
+}

@@ -1897,3 +1897,33 @@ func _sessions1Mw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _requirement_triggersMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listrequirementtriggersMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _upsertrequirementtriggerMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _deleterequirementtriggerMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _runrequirementtriggernowMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _id4Mw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

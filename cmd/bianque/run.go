@@ -2430,6 +2430,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	(&bgDeps{
 		cfg: cfg, db: db, bus: bus, hub: hub, log: log, sched: sched,
 		approvals: approvals, dispatcher: dispatcher, autoSvc: autoSvc, alerts: alertSvc, notify: notify,
+		reqSvc:   reqSvc,
 		kbRescan: kbRescanFn, kbIndexFiles: kbIndexFilesFn, nc: nc, accessLog: accessLogger, obsCtx: obsCtx,
 		memory: memorySvc, titleSvc: titleSvc, evalSvc: evalsSvc, credSvc: credSvc, audit: auditSvc,
 	}).startAll(app)

@@ -1887,3 +1887,29 @@ func ReapSandboxSessions(ctx context.Context, c *app.RequestContext) {
 func DestroySandboxSession(ctx context.Context, c *app.RequestContext) {
 	sandboxHandlers{}.DestroySandboxSession(ctx, c)
 }
+
+// ListRequirementTriggers 需求自动派发触发配置列表（LoopForge「LOOP 触发」对齐）：
+// 登录可见；admin 全量，普通用户见全局（只读）+ 本队团队配置。
+// @router /api/v1/requirement-triggers [GET]
+func ListRequirementTriggers(ctx context.Context, c *app.RequestContext) {
+	requirementsHandlers{}.ListRequirementTriggers(ctx, c)
+}
+
+// UpsertRequirementTrigger 新建/更新触发配置（team_id 为键）：全局 admin-only，
+// 团队配置本队成员或 admin 可管理；保存即按 cron 重算 NextRunAt。
+// @router /api/v1/requirement-triggers/upsert [POST]
+func UpsertRequirementTrigger(ctx context.Context, c *app.RequestContext) {
+	requirementsHandlers{}.UpsertRequirementTrigger(ctx, c)
+}
+
+// RunRequirementTriggerNow 手动立即扫描一次（不动排期锚点）；返回扫描/派发明细。
+// @router /api/v1/requirement-triggers/:id/run [POST]
+func RunRequirementTriggerNow(ctx context.Context, c *app.RequestContext) {
+	requirementsHandlers{}.RunRequirementTriggerNow(ctx, c)
+}
+
+// DeleteRequirementTrigger 删除触发配置（权限同 Upsert）。
+// @router /api/v1/requirement-triggers/:id/delete [POST]
+func DeleteRequirementTrigger(ctx context.Context, c *app.RequestContext) {
+	requirementsHandlers{}.DeleteRequirementTrigger(ctx, c)
+}

@@ -815,6 +815,16 @@ service BianqueAPI {
 
     common.EmptyResp DeleteRequirement(1: requirement.DeleteRequirementReq req) (api.post="/api/v1/requirements/:requirement_id/delete")
 
+    // ─── 需求自动派发触发（LoopForge 定时任务「LOOP 触发」对齐，spec §6.3）───
+    // 全局配置 admin-only；团队配置本队成员或 admin 可管理；扫描候选/派发走既有治理链。
+    requirement.RequirementTriggerList ListRequirementTriggers() (api.get="/api/v1/requirement-triggers")
+
+    requirement.RequirementTriggerView UpsertRequirementTrigger(1: requirement.UpsertRequirementTriggerReq req) (api.post="/api/v1/requirement-triggers/upsert")
+
+    requirement.RequirementTriggerRunView RunRequirementTriggerNow(1: requirement.RunRequirementTriggerReq req) (api.post="/api/v1/requirement-triggers/:id/run")
+
+    common.EmptyResp DeleteRequirementTrigger(1: requirement.DeleteRequirementTriggerReq req) (api.post="/api/v1/requirement-triggers/:id/delete")
+
     // ─── 执行机器（M3-A，spec §5.1/§5A.6）───
     // 管理面仅 admin；心跳面是机器认证通道（Bearer 一次性明文令牌，库内只存 sha256）。
     runner.RunnerList ListRunners() (api.get="/api/v1/runners")

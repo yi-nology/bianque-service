@@ -312,7 +312,7 @@ func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.S
 		// 通用评估流（批次一百八十三 双轨·通用轨）：三棱镜只读勘探+综合，评估报告收口。
 		// 专用分支不走 default 的直派/审批面——顾问无执行语义，绝不提请审批。
 		return s.Generalist().GeneralistFlow(ctx, sess, input, flowInput)
-	case dec.Target == TargetSelf: // P5 概念类：配了检索走 websearch 调研；未配置保持引导话术降级（零环节零 LLM 调用）
+	case dec.Target == TargetSelf: // P5 概念类：配了检索走 websearch 调研；未配置走单次 LLM 直答（失败才降级引导话术）
 		if dec.Chitchat != nil {
 			// 寒暄客套直答（批次二百六十一）：同元问题零环节收口——答案卡即终报，
 			// 不落 websearch（拿「你好」去公开资料调研是错域）。
@@ -344,6 +344,14 @@ func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.S
 				rep.Profile = protocol.ProfileAnswer
 			}
 			return rep, nil
+		}
+		// 未配置公开资料检索：不再冷拒「概念/操作方法类问题」——平台是通用智能体，
+		// 概念/知识类问题直接走单次无工具 LLM 直答（平台知识与常识作答，不派发/不执行）。
+		// LLM 调用失败才降级引导话术（不把会话打成 failed）。
+		if rep, cerr := s.flow().ConceptAnswer(ctx, sess, flowInput); cerr == nil && rep != nil {
+			return rep, nil
+		} else if cerr != nil {
+			s.logf("session=%s 概念问答直答失败，降级引导话术: %v", sess.SessionID, cerr)
 		}
 		// 兜底话术用户视角（批次二百六十一）：配置键/SearXNG 等管理员行话不进用户面
 		//（接入面在设置页治理段），只给能力引导与示例问句。

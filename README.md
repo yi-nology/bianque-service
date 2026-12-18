@@ -217,7 +217,7 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8900/api/v1/diagnostics/
 | 意图驱动创建 | 诊断创建去手选：目标类型由意图识别+主动反问承接（`Session.TargetPending` 三态反问状态机，`@target:` 直改）；主机名直取（形状规则）+ 概念题守卫；多轮目标迁移（保守闸）；SlotProbe 语义探针补全意图槽；K8s 集群目标全链；「目标待确认」列表/侧栏/composer 多面呈现 |
 | 插件市场/扩展中心 | 控制台市场页（对标 ZCode marketplace 形态）+ 扩展中心三 Tab（技能/MCP 收编内嵌）；`bq_plugin` 包运行时+管理 API（安装/启停/卸载）；**包声明 MCP definition 缺省硬关**（装包≠开洞，激活=conf 覆盖）；插件容器诊断码协议+技能预算；契约见 [`docs/PACK_GUIDE.md`](docs/PACK_GUIDE.md) §4.2 |
 | 身份与安全 | 简易登录（admin 播种+JWT role）+ 会话隔离（403/分享豁免/admin 全见）+ 行为日志（异步批量+30 天清扫）+ 匿名限额（5 问/天）+ 邀请码注册；`auth.enabled` 缺省开+28 端点 requireAdmin+netguard SSRF 防护+登录限频（批次五十四）；分享走 JWT 只读通道（匿名分享页可用） |
-| P5 概念类兜底 | 配置 `websearch.base_url`（SearXNG 自建实例，免 API key）后，概念/方法论类问题派发 `platform/websearch` 调研——检索公开资料、带源作答（多源一致才 high 置信）；未配置保持引导话术如实降级（零环节零 LLM 调用）。检索接口可插拔（`internal/search.Service`） |
+| P5 概念类兜底 | 配置 `websearch.base_url`（SearXNG 自建实例，免 API key）后，概念/方法论类问题派发 `platform/websearch` 调研——检索公开资料、带源作答（多源一致才 high 置信）；未配置时走单次无工具 LLM 直答（知识/概念问题直接回答，零派发零执行，直答失败才降级引导话术）。检索接口可插拔（`internal/search.Service`） |
 | 执行面灰度 | file/config/package/system_manager 四工具治理就绪（评审文档 + 灾难黑名单 + 用例）；**现状：RealRun 主路径仅 shell_execute 实弹**，其余三工具待目标机绑定（见 bianque-pending.md） |
 | 诊断链 v2（workflow 模板） | spec 2026-09-18-chain-v2 已实施（批次二十四）：五类节点（agent/tool/condition/approval/notify）引擎执行器、`bq_chain_template` 模板服务（校验清单/启停/删除前置裁决）、三入口（粘性链直派/告警 labels.chain/entry=chain）、包链 v1 全兼容；控制台编排视图批次在途 |
 | 审批中断恢复 | 周期扫描搁浅会话：approved 未核销重入执行；expired/rejected 按 deny by default 收敛；running 搁浅收敛 failed——**两档阈值**（本副本/孤儿 10min；他副本死主 30min，跨副本不再永久搁浅） |

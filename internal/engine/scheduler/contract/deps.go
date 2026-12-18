@@ -73,7 +73,7 @@ type Deps struct {
 	Gate       ApprovalGate
 	PolicyGate *policy.Gate      // 操作审计门（spec 2026-09-14-policy-modes-audit-gate-design）；nil=内置缺省门（confirm 语义）
 	Pool       *agentkitmcp.Pool // 真执行用（RealRun 取 shell_execute）；nil 时回退 dry-run
-	Search     search.Service    // P5 概念类兜底检索（SearXNG）；nil 时概念类走引导话术降级
+	Search     search.Service    // P5 概念类兜底检索（SearXNG）；nil 时概念类走单次无工具 LLM 直答（失败才降级引导话术）
 	Log        Logger            // 可选；事件落库失败/panic 等引擎侧告警出口
 	InstanceID string            // 副本标识（恢复扫描只回收本副本/无主会话；standalone=hostname）
 	Plug       *agents.Plugboard // 专家插拔视图（平台化）；nil=全启用

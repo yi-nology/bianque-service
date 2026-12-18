@@ -20,11 +20,12 @@ const conceptAnswerSystemPrompt = `你是「扁鹊 智能」的知识问答助�
 1. 先给直接结论，再给必要依据、要点或示例；表达简洁清晰，可使用 Markdown 列表或表格。
 2. 基于可靠常识与通用原理作答；涉及具体版本、时效、精确数字或不确定细节时，明确说明不确定或给出判断条件，不得编造事实、来源、数据或引用。
 3. 这是纯知识问答：不要执行主机采集/变更操作，也不要回复「请描述具体主机问题」之类的能力引导；如果用户的问题其实需要排查具体主机或集群，在回答完概念后简短提示可以补充具体对象与现象。
-4. 直接输出回答正文：不要以 Markdown 标题（#）开头（渲染时会接在「结论：」之后），也不要输出 JSON 报告结构、置信度或内部摘要字段。`
+4. 直接输出回答正文：不要以 Markdown 标题（#）或以「结论：」「直接结论：」开头（渲染时会自动加「结论：」前缀），也不要输出 JSON 报告结构、置信度或内部摘要字段。`
 
-// stripLeadingHeading 去掉直答正文开头的 Markdown 标题行（模型常输出「## 直接结论」，
-// 接在 GuidanceReport 的「**结论**：」同一行会把标题语法破坏成行内文本）。只剥离开头
-// 连续的空行与标题行，正文其余结构不动。
+// stripLeadingHeading 去掉直答正文开头的 Markdown 标题行与重复结论前缀（模型常输出
+// 「## 直接结论」或「结论：…」，前者接在 GuidanceReport 的「**结论**：」同一行会把
+// 标题语法破坏成行内文本，后者会显示成「结论：结论：…」）。只剥离开头连续的空行、
+// 标题行与结论前缀，正文其余结构不动。
 func stripLeadingHeading(s string) string {
 	lines := strings.Split(strings.TrimSpace(s), "\n")
 	for len(lines) > 0 {
@@ -35,7 +36,22 @@ func stripLeadingHeading(s string) string {
 		}
 		break
 	}
-	return strings.TrimSpace(strings.Join(lines, "\n"))
+	out := strings.TrimSpace(strings.Join(lines, "\n"))
+	prefixes := []string{"**结论**：", "**结论**:", "直接结论：", "结论：", "结论:", "答：", "答案："}
+	for {
+		changed := false
+		for _, p := range prefixes {
+			if strings.HasPrefix(out, p) {
+				out = strings.TrimSpace(strings.TrimPrefix(out, p))
+				changed = true
+				break
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+	return out
 }
 
 // ConceptAnswer 概念/知识类问题直答（TargetSelf 未配置公开资料检索时的收口）。

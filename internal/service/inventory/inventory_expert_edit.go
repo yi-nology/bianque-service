@@ -216,7 +216,8 @@ func (s *InventorySvc) SetExpertContent(slug, agentYAML, prompt, operator string
 		return "", ekiterrors.Wrap(err, "写盘失败（文件系统只读？）")
 	}
 	if s.reload != nil {
-		// lock-callback：组合根装配为 experts.Reload（专家面独立锁）——不取 inventory.mu。
+		// lock-callback: safe 组合根装配为 experts.Reload（专家面独立锁）——不取
+		// inventory.mu；两服务锁互不相干，重入/死锁不成立。
 		if err := s.reload(); err != nil {
 			restore()
 			if rerr := s.reload(); rerr != nil {
@@ -305,6 +306,8 @@ func (s *InventorySvc) DeleteExpert(slug, operator string) (string, error) {
 		return "", ekiterrors.Wrap(err, "移入回收目录失败")
 	}
 	if s.reload != nil {
+		// lock-callback: safe 组合根装配为 experts.Reload（专家面独立锁）——不取
+		// inventory.mu；两服务锁互不相干，重入/死锁不成立。
 		if err := s.reload(); err != nil {
 			_ = os.Rename(trashAbs, dirAbs)
 			if rerr := s.reload(); rerr != nil {

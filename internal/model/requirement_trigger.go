@@ -10,9 +10,11 @@ import "time"
 
 // RequirementTrigger 需求触发配置行（表 bq_requirement_trigger）。
 type RequirementTrigger struct {
-	ID             uint64     `gorm:"primaryKey" json:"id"`
-	TeamID         string     `gorm:"size:32;not null;uniqueIndex;default:''" json:"team_id"` // ''=全局；非空=团队作用域
-	Enabled        bool       `gorm:"not null;default:true" json:"enabled"`
+	ID     uint64 `gorm:"primaryKey" json:"id"`
+	TeamID string `gorm:"size:32;not null;uniqueIndex;default:''" json:"team_id"` // ''=全局；非空=团队作用域
+	// Enabled 不带 GORM default:true：GORM 对带 default 的零值字段会省略 INSERT 导致
+	// 显式 enabled=false 落库被 DB 缺省覆盖（43 实弹抓到）；无 default 标签时零值照常参与插入。
+	Enabled        bool       `gorm:"not null" json:"enabled"`
 	CronExpr       string     `gorm:"size:64;not null" json:"cron_expr"`       // 5 字段 cron 或 @daily/@every 简语
 	Statuses       string     `gorm:"size:64;not null" json:"statuses"`        // CSV：open,in_progress（派发可选状态闭集）
 	ChainSlug      string     `gorm:"size:128" json:"chain_slug"`              // 默认工作流模板（需求自身已绑定则优先需求绑定）

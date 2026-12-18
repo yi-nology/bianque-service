@@ -469,3 +469,35 @@ func TestRunTriggersDueMalformedCronDisablesRow(t *testing.T) {
 		t.Fatalf("坏 cron 配置应停用并留痕: %+v", rows)
 	}
 }
+
+// TestTriggerCreateDisabledStaysDisabled 显式 enabled=false 建库必须落 false：
+// GORM 对带 default:true 的 bool 零值字段会省略 INSERT，被 DB 缺省覆盖为 true
+// （43 实弹抓到：新建停用配置回读 enabled=true）。模型去掉 default 标签后零值照常插入。
+func TestTriggerCreateDisabledStaysDisabled(t *testing.T) {
+	svc, db, ctx := svcFixture(t)
+	svc.now = func() time.Time { return time.Date(2026, 12, 18, 10, 0, 0, 0, time.Local) }
+	admin := viewer("boss", true)
+	if err := db.Create(&model.Team{Slug: "team-off", Name: "Off", CreatedBy: "boss"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	row, err := svc.UpsertTrigger(ctx, RequirementTriggerInput{
+		TeamID: "team-off", Enabled: false, CronExpr: "*/5 * * * *",
+	}, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Enabled {
+		t.Fatalf("显式 enabled=false 建库应保持 false（GORM default 零值省略回归）: %+v", row)
+	}
+	fresh, err := repo.GetRequirementTrigger(ctx, db, row.ID)
+	if err != nil || fresh == nil || fresh.Enabled {
+		t.Fatalf("落库后仍应为 false: %+v err=%v", fresh, err)
+	}
+	// 显式 enabled=true 的创建路径同样生效（非零值显式插入）。
+	onRow, err := svc.UpsertTrigger(ctx, RequirementTriggerInput{
+		TeamID: "", Enabled: true, CronExpr: "0 9 * * *",
+	}, admin)
+	if err != nil || !onRow.Enabled {
+		t.Fatalf("enabled=true 应落 true: %+v err=%v", onRow, err)
+	}
+}

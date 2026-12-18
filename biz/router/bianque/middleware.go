@@ -1867,3 +1867,33 @@ func _getexpertrevisionsMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _sandboxMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _probesandboxMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _reapsandboxsessionsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getsandboxstatusMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _destroysandboxsessionMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _sessions1Mw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

@@ -45,6 +45,7 @@ include "assetscope.thrift"
 include "requirement.thrift"
 include "project.thrift"
 include "runner.thrift"
+include "sandbox.thrift"
 include "rsi.thrift"
 
 service BianqueAPI {
@@ -825,6 +826,16 @@ service BianqueAPI {
     common.EmptyResp DeleteRunner(1: runner.DeleteRunnerReq req) (api.post="/api/v1/runners/:runner_id/delete")
 
     runner.RunnerHeartbeatResp RunnerHeartbeat(1: runner.RunnerHeartbeatReq req) (api.post="/api/v1/runner/heartbeat")
+
+    // ─── 沙箱管理（LoopForge「沙箱管理」对齐，spec §5.2/§5A.5）：admin-only ───
+    // 配置只读呈现 + 活跃会话清单/销毁/闲置回收 + 一次性会话自检（echo 探针后销毁）。
+    sandbox.SandboxStatusView GetSandboxStatus() (api.get="/api/v1/sandbox/status")
+
+    sandbox.SandboxProbeView ProbeSandbox() (api.post="/api/v1/sandbox/probe")
+
+    sandbox.SandboxReapView ReapSandboxSessions() (api.post="/api/v1/sandbox/reap")
+
+    common.EmptyResp DestroySandboxSession(1: sandbox.DestroySandboxSessionReq req) (api.post="/api/v1/sandbox/sessions/destroy")
 
     // ─── RSI 进化生命周期（M5-C2，spec §7.3）───
     // 治理面 admin-only；推进必填闸见 rsi.thrift 头注（草稿/回放验证/发布哈希/回滚原因）。

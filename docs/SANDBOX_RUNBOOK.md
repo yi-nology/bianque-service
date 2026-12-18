@@ -68,8 +68,20 @@ sandbox:
 - 启动日志确认：`sandbox.enabled` 与实际 backend（禁用态无后端构造）。
 - 泄漏兜底核对：`ReapIdle` 周期运行；`Close` 在进程退出时收割全部会话（B2 接入生命周期钩子）。
 - 失败面：创建失败上抛（引擎不可达）；销毁失败不静默（对象是泄漏面，下轮 Ensure 重建、旧对象由 TTL 兜底）。
+- **管理面（LoopForge「沙箱管理」对齐，admin-only / `sandbox.manage`）**——控制台「设置 → 运行与任务 → 沙箱管理」页消费：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/v1/sandbox/status` | 配置只读呈现（禁用态返回归一缺省）+ 活跃会话清单（按最近使用倒序，idle/expired 同源派生） |
+| POST | `/api/v1/sandbox/probe` | 自检：起一次性会话执行 `echo bianque-sandbox-ok` 并销毁（不污染活跃会话清单；禁用态返回 `ok=false` 原因） |
+| POST | `/api/v1/sandbox/reap` | 立即回收闲置超 TTL 的会话（返回回收数；部分失败记日志，全部失败按错误响应） |
+| POST | `/api/v1/sandbox/sessions/destroy` | 按 `run_key` 销毁会话（幂等） |
+
+  - 页面「运行自检」用于启用前确认镜像/后端可用（禁用态按钮置灰）；「回收闲置会话」与每分钟 reaper 同一 `ReapIdle`；会话表展示 runKey/会话 ID/创建/最近使用/闲置/过期标记并可单条销毁。
+  - 页面启用态每 10s 静默刷新（页面隐藏跳过）；失败保留存量视图（不把服务抖动当空态）。
 
 ## 7. 测试
 
-`go test ./internal/sandbox`：禁用/配置校验/同键复用/TTL 回收/Exec 透传/幂等销毁/创建失败上抛。
+`go test ./internal/sandbox`：禁用/配置校验/同键复用/TTL 回收/Exec 透传/幂等销毁/创建失败上抛 + Status 快照（禁用归一/活跃会话排序与过期标记）+ Probe 四态（成功回收/创建失败/命令非零退出/执行错误）。
+`go test ./biz/handler/bianque -run 'Sandbox'`：wire 转换（RFC3339/闲置秒/配置字段/空切片）与 `sandbox.manage` 守卫矩阵。
 真实引擎语义由上游 `containerbackend` 测试覆盖（本包不重复实现后端）。

@@ -137,9 +137,9 @@ func Register(r *server.Hertz) {
 			_overview.GET("/usage-report", append(_getusagereportMw(), bianque.GetUsageReport)...)
 			// 手写路由（IDL 未声明；事件流按会话逐条 SSE，非总览视图）。hz update 只认
 			// IDL 声明 ⇒ 每次 idl-gen 都会删掉本行；契约门禁 TestHandWrittenRoutesRegistered
-			// 会当场抓红。已复发 29 次（批421/610/644/648/681/701/702/B1/B4/B5/0.11-0.23/
+			// 会当场抓红。已复发 30 次（批421/610/644/648/681/701/702/B1/B4/B5/0.11-0.23/
 			// 角色编辑轮 2026-12-15 / 角色删除轮 2026-12-15 / 版本历史轮 2026-12-16 /
-			// 编辑态 AI 修改轮 2026-12-17），救援时按标记 grep 直达现场。
+			// 编辑态 AI 修改轮 2026-12-17 / 沙箱管理轮 2026-12-18），救援时按标记 grep 直达现场。
 			// DO NOT DELETE: HANDWRITTEN_ROUTE get /api/v1/overview/activity
 			_overview.GET("/activity", append(_getoverviewactivityMw(), bianque.GetOverviewActivity)...)
 			_v1.POST("/packs", append(_createpackMw(), bianque.CreatePack)...)
@@ -466,9 +466,19 @@ func Register(r *server.Hertz) {
 				_runner.POST("/heartbeat", append(_runnerheartbeatMw(), bianque.RunnerHeartbeat)...)
 			}
 			{
-				_sessions0 := _v1.Group("/sessions", _sessions0Mw()...)
+				_sandbox := _v1.Group("/sandbox", _sandboxMw()...)
+				_sandbox.POST("/probe", append(_probesandboxMw(), bianque.ProbeSandbox)...)
+				_sandbox.POST("/reap", append(_reapsandboxsessionsMw(), bianque.ReapSandboxSessions)...)
+				_sandbox.GET("/status", append(_getsandboxstatusMw(), bianque.GetSandboxStatus)...)
 				{
-					_session_id0 := _sessions0.Group("/:session_id", _session_id0Mw()...)
+					_sessions0 := _sandbox.Group("/sessions", _sessions0Mw()...)
+					_sessions0.POST("/destroy", append(_destroysandboxsessionMw(), bianque.DestroySandboxSession)...)
+				}
+			}
+			{
+				_sessions1 := _v1.Group("/sessions", _sessions1Mw()...)
+				{
+					_session_id0 := _sessions1.Group("/:session_id", _session_id0Mw()...)
 					_session_id0.POST("/fork", append(_forksessionMw(), bianque.ForkSession)...)
 				}
 			}

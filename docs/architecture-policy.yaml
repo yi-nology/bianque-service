@@ -180,7 +180,7 @@ modules:
     notes: engine 不得依赖 service（测试文件反向导入豁免，Go 外部测试包语义）；executors/runner/scheduler/dispatch 是 engine 的子模块，内部互引允许
   - id: sandbox
     roots: [internal/sandbox]
-    requires: [ext:github.com/oekit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel] # per-run 沙箱生命周期（M3-B1，spec §5.2）：只认上游 containerbackend.Session 与 kernel backend.Result 契约，零宿主内部依赖（配置/装配在 cmd，消费面在 B2 工具面）；ext:oekit = 错误单包化（批744）
+    requires: [ext:github.com/oekit, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel] # per-run 沙箱生命周期（M3-B1，spec §5.2）：只认上游 containerbackend.Session 与 kernel backend.Result 契约，零宿主内部依赖（配置/装配在 cmd，消费面在 B2 工具面）；ext:oekit = 错误单包化（批744）；ext:oagentkit = guardx/sandbox.Budget（自检探针调用墙钟预算，SessionCall 同款契约）
     owner: platform
     managed: true
     notes: 默认关闭（sandbox.enabled=false 时产线零变化）；后端双形态 docker|k8s-job 由装配选；挂载缺省全拒（上游 MountPolicy fail-closed）

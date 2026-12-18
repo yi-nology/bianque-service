@@ -1862,3 +1862,28 @@ func DeleteExpert(ctx context.Context, c *app.RequestContext) {
 func GetExpertRevisions(ctx context.Context, c *app.RequestContext) {
 	expertsHandlers{}.GetExpertRevisions(ctx, c)
 }
+
+// GetSandboxStatus 沙箱运行态快照（LoopForge「沙箱管理」对齐）：admin-only；
+// 配置（只读呈现，禁用态返回归一缺省）+ 活跃会话清单（按最近使用倒序）。
+// @router /api/v1/sandbox/status [GET]
+func GetSandboxStatus(ctx context.Context, c *app.RequestContext) {
+	sandboxHandlers{}.GetSandboxStatus(ctx, c)
+}
+
+// ProbeSandbox 沙箱自检：起一次性会话执行 echo 探针并销毁（不残留）；admin-only。
+// @router /api/v1/sandbox/probe [POST]
+func ProbeSandbox(ctx context.Context, c *app.RequestContext) {
+	sandboxHandlers{}.ProbeSandbox(ctx, c)
+}
+
+// ReapSandboxSessions 回收闲置超 TTL 的沙箱会话；admin-only。
+// @router /api/v1/sandbox/reap [POST]
+func ReapSandboxSessions(ctx context.Context, c *app.RequestContext) {
+	sandboxHandlers{}.ReapSandboxSessions(ctx, c)
+}
+
+// DestroySandboxSession 销毁指定 runKey 的沙箱会话（幂等）；admin-only。
+// @router /api/v1/sandbox/sessions/destroy [POST]
+func DestroySandboxSession(ctx context.Context, c *app.RequestContext) {
+	sandboxHandlers{}.DestroySandboxSession(ctx, c)
+}

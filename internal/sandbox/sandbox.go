@@ -17,11 +17,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	ekiterrors "github.com/oekit/pkg/errors"
 
+	gxsandbox "github.com/oagentkit/guardx/sandbox"
 	"github.com/yi-nology/goagent-kernel/backend"
 	"github.com/yi-nology/goagent-runtime/containerbackend"
 )
@@ -34,6 +37,12 @@ const (
 	DefaultBackend = "docker"
 	// BackendK8sJob 集群原生形态（§5A.5）。
 	BackendK8sJob = "k8s-job"
+	// probeTimeout 自检探针调用的墙钟预算。
+	probeTimeout = 30 * time.Second
+	// probeCleanupTimeout 自检探针会话的销毁兜底预算（与请求 ctx 取消解绑）。
+	probeCleanupTimeout = 30 * time.Second
+	// probeOutput 自检探针约定的输出（镜像需带基础 echo/coreutils 或 shell）。
+	probeOutput = "bianque-sandbox-ok"
 )
 
 // 错误面（可判别，供上层降级）。
@@ -58,6 +67,37 @@ type Config struct {
 
 // Factory 后端构造缝（单测注入假后端；nil=按 Config.Backend 构造 runtime 后端）。
 type Factory func(Config) (containerbackend.SessionBackend, error)
+
+// SessionView 活跃沙箱会话快照（管理面只读视图）。
+type SessionView struct {
+	RunKey     string
+	SessionID  string
+	CreatedAt  time.Time
+	LastUsedAt time.Time
+	Idle       time.Duration
+	Expired    bool
+}
+
+// StatusView 沙箱运行态快照（配置 + 活跃会话；禁用态也可读，供管理面展示）。
+type StatusView struct {
+	Enabled           bool
+	Backend           string
+	Image             string
+	WorkDir           string
+	TTL               time.Duration
+	DockerEndpoint    string
+	K8sNamespace      string
+	K8sServiceAccount string
+	Sessions          []SessionView
+}
+
+// ProbeResult 沙箱自检结果（起一个一次性会话、执行探针命令、随即销毁）。
+type ProbeResult struct {
+	OK      bool
+	Output  string
+	Latency time.Duration
+	Error   string
+}
 
 type entry struct {
 	sess    containerbackend.Session
@@ -232,4 +272,104 @@ func (s *Svc) Close(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// Status 沙箱运行态快照（管理面）：配置（禁用态也归一展示）+ 活跃会话清单。
+// 会话按最近使用时间倒序（同一时刻按 runKey 稳定排序），Idle/Expired 用同一时钟缝派生。
+func (s *Svc) Status() StatusView {
+	if s == nil {
+		return StatusView{Backend: DefaultBackend, TTL: DefaultTTL}
+	}
+	st := StatusView{
+		Enabled:           s.cfg.Enabled,
+		Backend:           s.cfg.Backend,
+		Image:             s.cfg.Image,
+		WorkDir:           s.cfg.WorkDir,
+		TTL:               s.cfg.TTL,
+		DockerEndpoint:    s.cfg.DockerEndpoint,
+		K8sNamespace:      s.cfg.K8sNamespace,
+		K8sServiceAccount: s.cfg.K8sServiceAccount,
+	}
+	if st.Backend == "" {
+		st.Backend = DefaultBackend
+	}
+	if st.TTL <= 0 {
+		st.TTL = DefaultTTL
+	}
+	nowFn := s.now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	now := nowFn()
+	s.mu.Lock()
+	st.Sessions = make([]SessionView, 0, len(s.entries))
+	for key, e := range s.entries {
+		idle := now.Sub(e.used)
+		st.Sessions = append(st.Sessions, SessionView{
+			RunKey:     key,
+			SessionID:  e.sess.ID(),
+			CreatedAt:  e.created,
+			LastUsedAt: e.used,
+			Idle:       idle,
+			Expired:    idle > st.TTL,
+		})
+	}
+	s.mu.Unlock()
+	sort.Slice(st.Sessions, func(i, j int) bool {
+		if !st.Sessions[i].LastUsedAt.Equal(st.Sessions[j].LastUsedAt) {
+			return st.Sessions[i].LastUsedAt.After(st.Sessions[j].LastUsedAt)
+		}
+		return st.Sessions[i].RunKey < st.Sessions[j].RunKey
+	})
+	return st
+}
+
+// Probe 自检：起一个一次性会话执行探针命令并销毁（成功/失败都回收，不污染 entries）。
+// 禁用态不建会话，直接返回 OK=false + ErrDisabled 文案；基础设施错误与命令失败都落 Error。
+func (s *Svc) Probe(ctx context.Context) ProbeResult {
+	start := time.Now()
+	if !s.Enabled() {
+		return ProbeResult{Latency: time.Since(start), Error: ErrDisabled.Error()}
+	}
+	nowFn := s.now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	key := fmt.Sprintf("probe-%d", nowFn().UnixNano())
+	sess, err := s.Ensure(ctx, key)
+	if err != nil {
+		return ProbeResult{Latency: time.Since(start), Error: err.Error()}
+	}
+	res, execErr := sess.Exec(ctx, containerbackend.SessionCall{
+		CallID: key,
+		Args:   []string{"echo", probeOutput},
+		Budget: gxsandbox.Budget{WallClock: probeTimeout},
+	})
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), probeCleanupTimeout)
+	defer cancel()
+	destroyErr := s.Destroy(cleanupCtx, key)
+
+	out := ProbeResult{Latency: time.Since(start)}
+	switch {
+	case execErr != nil:
+		out.Error = execErr.Error()
+	case res.OK:
+		out.OK = true
+		out.Output = strings.TrimSpace(res.Stdout)
+	default:
+		out.Output = strings.TrimSpace(res.Stdout)
+		msg := strings.TrimSpace(res.Stderr)
+		if msg == "" {
+			msg = fmt.Sprintf("exit code %d", res.ExitCode)
+		}
+		out.Error = msg
+	}
+	if destroyErr != nil {
+		out.OK = false
+		if out.Error != "" {
+			out.Error += "; "
+		}
+		out.Error += "清理探针会话失败: " + destroyErr.Error()
+	}
+	return out
 }

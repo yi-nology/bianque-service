@@ -145,6 +145,10 @@ const (
 	// ⚠️ 单列一条而不是复用 PermProbeExecute：Runner 是**执行供给侧**（谁提供算力），
 	// 探针是**对目标发起动作**——安全评审要能分开问「谁能扩缩执行面」与「谁能实调目标」。
 	PermRunnerManage Permission = "runner.manage"
+	// PermSandboxManage 沙箱管理面（状态/活跃会话/自检/回收/销毁）。持档：admin。
+	// ⚠️ 与 PermRunnerManage 分开：Runner 是算力供给侧登记，沙箱是隔离执行环境
+	//（自检会真实起会话/跑命令/销毁）——安全评审须能分开问「谁能碰沙箱运行时」。
+	PermSandboxManage Permission = "sandbox.manage"
 	// PermRsiManage RSI 改进任务管理面（提议/推进/发布/回滚）。持档：admin。
 	// ⚠️ 单列一条而不是复用 PermEvalManage：评测是**度量入口**，RSI 是**按度量改资产**
 	// （推进到发布/回滚会改变线上行为）——两者不同性质，评审要能分开授权。
@@ -200,7 +204,7 @@ var allPermissions = []Permission{
 	// 域能力（批次四百四十）
 	PermExpertManage, PermSkillManage, PermPackManage, PermMcpManage, PermMemoryManage,
 	PermEvalManage, PermLoopbackManage, PermCredentialOAuth, PermProbeExecute,
-	PermRunnerManage, PermRsiManage, PermKnowledgeManage,
+	PermRunnerManage, PermSandboxManage, PermRsiManage, PermKnowledgeManage,
 	PermSettingsRead, PermFeedbackRead, PermFeedbackTriage, PermWebhookRead, PermTeamRead,
 	PermDiagnosticsRead, PermReportRead,
 	PermAssetScopeSelf, PermAssetScopeManage,
@@ -226,6 +230,8 @@ var writePermissions = []Permission{
 	PermExpertManage, PermSkillManage, PermPackManage, PermMcpManage, PermMemoryManage,
 	PermEvalManage, PermLoopbackManage, PermCredentialOAuth, PermProbeExecute,
 	PermFeedbackTriage,
+	// 沙箱管理面（自检起会话/销毁会话，按定义是写类能力）。
+	PermSandboxManage,
 	// 用户资产作用域（批次六百二十六）：两层写面都是"变更我的/他人的可用面"。
 	PermAssetScopeSelf, PermAssetScopeManage,
 	// 控制台终端面（批次四百五十五）：shell 权限**按定义就是写类能力**——

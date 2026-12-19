@@ -722,12 +722,8 @@ github.com/oekit/middleware v0.31.0 h1:Tr1AhWxPWg6pSOJucxC+qlyUkK2cAVN2J28iHSfTV
 github.com/oekit/middleware v0.31.0/go.mod h1:lm+0azNMLpqSzGfVrm5LgX5uV84yGijxDy9Ogz2KJFY=
 github.com/oekit/network v0.16.0 h1:cMRAHw+K0HNBf0qIHD5sEm8kO7ECuJ5iJEEd/eDx3Z4=
 github.com/oekit/network v0.16.0/go.mod h1:pKq3cgeurUPNR0MkWhxITSjKEaivFkBYCcMmJKFIlWQ=
-github.com/oekit/nns v0.14.1 h1:Vcc5CwIymfqHy9UeMJ7OmIanU5zuHqeOmjzLi/s5u2Q=
-github.com/oekit/nns v0.14.1/go.mod h1:MvT6O4VcZQcYhSggoFYjLw8/cr6OkpC2Vcj6v1rB6W4=
 github.com/oekit/nns v0.14.2 h1:l82sKWYiJA8zpZ3MS76HybnOnUd84HtZNhlddsqx5K8=
 github.com/oekit/nns v0.14.2/go.mod h1:/O4uIeMLIBG0ZTBlZUb5A1Q+vUOByFEsGSHl7BmRXOg=
-github.com/oekit/nns/nacos v0.2.0 h1:jptEuPhkZWRr8J3rhb41IfjK6V8PGj9gupxep0uwybY=
-github.com/oekit/nns/nacos v0.2.0/go.mod h1:UNV2dB1r3bIvA7n+T67+lUKw1h1xYMAHTS+QAwtg9Rs=
 github.com/oekit/nns/nacos v0.2.1 h1:DLN1+PTv2EzPeBfp+QuGAp32t//XQKlFul/33ghkrlc=
 github.com/oekit/nns/nacos v0.2.1/go.mod h1:h4ZDekt4MtuRyh+tGo9z7yi+IIUJHRHMXNOeH9DD7nw=
 github.com/oekit/pkg v0.82.0 h1:9RKfC0nCadF9Ltvfjn+f+6LuSnF87HzOJiJlNtfjOnk=

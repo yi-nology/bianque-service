@@ -50,9 +50,13 @@ func (s *Scheduler) PublishSessionResumed(sessionID, caseID string) {
 // 时间线可见，且是下一轮跨轮历史（dialogueHistory）的数据源。queued=true 表示运行中
 // 注入排队（本轮不消费）；takeover=true 表示接管注入（前端显示「接管中」，当前轮将以
 // 本消息重启——ErrSteered 协作中止，见 HandleTask 收尾）。atts=随附附件元数据
-// （批次八十三；nil=无附件），时间线芯片与历史附注共同数据源。
-func (s *Scheduler) PublishUserInput(sessionID, caseID, text string, queued, takeover bool, atts []InputAttachment) {
+// （批次八十三；nil=无附件），时间线芯片与历史附注共同数据源。author=人类发言人登录
+// 身份（LoopForge 参与者/消息作者对齐；机器/匿名/未知为空，不外发）。
+func (s *Scheduler) PublishUserInput(sessionID, caseID, text, author string, queued, takeover bool, atts []InputAttachment) {
 	payload := map[string]any{"text": textutil.TruncEllipsis(text, CapUserInputEvent)}
+	if author != "" {
+		payload["author"] = textutil.TruncEllipsis(author, 64)
+	}
 	if queued {
 		payload["queued"] = true
 	}

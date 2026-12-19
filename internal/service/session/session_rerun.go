@@ -106,7 +106,7 @@ func (s *SessionSvc) RerunNode(ctx context.Context, sessionID, nodeID, mode stri
 		return nil, ekiterrors.NewConflictError("会话状态已变化，请刷新后重试")
 	}
 	s.foldAndClearStaleReport(ctx, sess)
-	s.sched.PublishUserInput(sessionID, sess.CaseID, raw, false, false, nil)
+	s.sched.PublishUserInput(sessionID, sess.CaseID, raw, inputAuthor(v), false, false, nil)
 	staleMarked = false
 	return plan, nil
 }

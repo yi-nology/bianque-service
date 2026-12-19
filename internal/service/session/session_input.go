@@ -33,6 +33,30 @@ func queueAdmission(queued int) scheduling.Decision {
 	return scheduling.Policy{MaxQueue: repo.QueueMaxItems}.Decide(queued, 0)
 }
 
+// inputAuthor 人类发言人（时间线消息作者 + 会话参与者统计，LoopForge 参与者对齐）：
+// 仅登录人类身份落 user_input.payload.author；匿名/机器/空身份不记（来源标记/创建者
+// 徽标另有表达，不外发匿名 uuid）。
+func inputAuthor(v identity.Viewer) string {
+	if v.Anonymous() {
+		return ""
+	}
+	id := strings.TrimSpace(v.Identity)
+	if id == "" || model.IsMachineCreator(id) {
+		return ""
+	}
+	return id
+}
+
+// inputAuthorOfCreator 创建面作者：handler 传 viewer.Identity 作为 creator；机器/匿名/
+// 评测等非人类前缀不记（各通道已有自己的来源徽标）。
+func inputAuthorOfCreator(creator string) string {
+	c := strings.TrimSpace(creator)
+	if c == "" || model.IsMachineCreator(c) || strings.HasPrefix(c, "anon:") || strings.HasPrefix(c, "eval:") {
+		return ""
+	}
+	return c
+}
+
 // InjectInput 多轮注入（P1-1 真队列化）：终态会话重置为 created 续跑新一轮；运行中
 // （created/waiting_approval）准入 bq_session_input 行排队，本轮成功收尾后由 HandleTask
 // 预算闸放行自动续跑下一轮；takeover=true 且 running 时走接管：既有排队结算 taken_over +
@@ -45,6 +69,7 @@ func queueAdmission(queued int) scheduling.Decision {
 // 本函数按 session_id 定点写会话，不按 team_id 过滤读面，故服务层不做归属判定。
 func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, takeover bool, v identity.Viewer, fileIDs ...string) (*model.Session, bool, error) {
 	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
+	author := inputAuthor(v)
 	if text == "" {
 		return nil, false, ekiterrors.New("text 必填")
 	}
@@ -117,7 +142,7 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 			// 落点选在**重开**而不是「引擎认领」：认领会因满载/故障延后 ⇒ 终报位上的
 			// 旧结论会多留一会儿；且此处能直接断言落库状态（判据有牙）。
 			s.foldAndClearStaleReport(ctx, sess)
-			s.sched.PublishUserInput(sessionID, sess.CaseID, text, false, false, atts)
+			s.sched.PublishUserInput(sessionID, sess.CaseID, text, author, false, false, atts)
 			got, err := s.repos().Sessions.Get(ctx, sessionID)
 			return got, false, err
 		case takeover && sess.Status == model.SessionRunning:
@@ -132,7 +157,7 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 			if !ok {
 				continue
 			}
-			s.sched.PublishUserInput(sessionID, sess.CaseID, text, true, true, atts)
+			s.sched.PublishUserInput(sessionID, sess.CaseID, text, author, true, true, atts)
 			hit := s.sched.CancelCause(sessionID, scheduler.ErrSteered)
 			got, err := s.repos().Sessions.Get(ctx, sessionID)
 			if err != nil {
@@ -154,7 +179,7 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 				// 恰好收敛进终态：重读后走终态续跑分支。
 				continue
 			}
-			s.sched.PublishUserInput(sessionID, sess.CaseID, text, true, false, atts)
+			s.sched.PublishUserInput(sessionID, sess.CaseID, text, author, true, false, atts)
 			got, err := s.repos().Sessions.Get(ctx, sessionID)
 			return got, false, err
 		}
@@ -265,7 +290,7 @@ func (s *SessionSvc) QueuePromote(ctx context.Context, sessionID string, inputID
 			atts = toInputAtts(rows)
 		}
 	}
-	s.sched.PublishUserInput(sessionID, got.CaseID, content, true, true, atts)
+	s.sched.PublishUserInput(sessionID, got.CaseID, content, "", true, true, atts)
 	hit := s.sched.CancelCause(sessionID, scheduler.ErrSteered)
 	return got, !hit, nil
 }

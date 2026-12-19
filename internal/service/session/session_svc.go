@@ -576,7 +576,7 @@ func (s *SessionSvc) create(ctx context.Context, entry, input, host, cluster, ex
 	if err := repo.AdmitSessionInput(ctx, s.db, &model.SessionInput{SessionID: sess.SessionID, Content: input}); err != nil {
 		return nil, err
 	}
-	s.sched.PublishUserInput(sess.SessionID, sess.CaseID, input, false, false, atts) // 用户侧留痕（时间线 + 下一轮历史）
+	s.sched.PublishUserInput(sess.SessionID, sess.CaseID, input, inputAuthorOfCreator(creator), false, false, atts) // 用户侧留痕（时间线 + 下一轮历史）
 	if s.credAudit != nil {
 		s.credAudit(sess.SessionID, sess.CaseID, host) // 凭证 per-use 归因（凭证平面 P2）
 	}

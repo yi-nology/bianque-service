@@ -86,4 +86,21 @@ func TestPublishUserInputAuthor(t *testing.T) {
 	if p = nextUserInput(t, sub); p["author"] != nil {
 		t.Fatalf("匿名注入不应落 author: %v", p)
 	}
+
+	// 队列提升（QueuePromote）：沿用原排队条目的作者（谁点「引导」不改变原发言人）。
+	var queued model.SessionInput
+	if err := db.Where("session_id = ? AND content = ? AND status = ?", sess.SessionID, "排队消息", "admitted").
+		First(&queued).Error; err != nil {
+		t.Fatalf("查排队条目: %v", err)
+	}
+	if queued.Author != "bob" {
+		t.Fatalf("排队条目应持久化作者 bob: %+v", queued)
+	}
+	if _, _, err := svc.QueuePromote(ctx, sess.SessionID, queued.ID); err != nil {
+		t.Fatalf("QueuePromote: %v", err)
+	}
+	p = nextUserInput(t, sub)
+	if p["author"] != "bob" || p["text"] != "排队消息" || p["takeover"] != true {
+		t.Fatalf("提升事件应沿用原作者 bob 且 takeover: %v", p)
+	}
 }

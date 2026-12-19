@@ -30,7 +30,7 @@ func TestBusyRetryKeepsTenantScope(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	ok, err := AdmitSessionInputGuarded(ctx, db, "s1", "排队文本",
+	ok, err := AdmitSessionInputGuarded(ctx, db, "s1", "排队文本", "admin",
 		[]string{model.SessionCreated, model.SessionRunning, model.SessionWaitingApproval})
 	if err != nil || !ok {
 		t.Fatalf("带租户声明的队列准入应命中, ok=%v err=%v", ok, err)
@@ -40,7 +40,7 @@ func TestBusyRetryKeepsTenantScope(t *testing.T) {
 		t.Fatalf("应落 1 条 admitted 行, got=%d err=%v", len(rows), err)
 	}
 	// 接管路径同走 busyRetry：条件迁移也必须落在同一租户桶里。
-	if ok, err := TakeoverSessionInput(ctx, db, "s1", "接管文本"); err != nil || !ok {
+	if ok, err := TakeoverSessionInput(ctx, db, "s1", "接管文本", "admin"); err != nil || !ok {
 		t.Fatalf("带租户声明的接管应命中, ok=%v err=%v", ok, err)
 	}
 }

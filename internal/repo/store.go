@@ -65,8 +65,8 @@ func (r *SessionInputRepo) Admit(ctx context.Context, in *model.SessionInput) er
 	return AdmitSessionInput(ctx, r.db, in)
 }
 
-func (r *SessionInputRepo) AdmitGuarded(ctx context.Context, sessionID, text string, fromStatuses []string) (bool, error) {
-	return AdmitSessionInputGuarded(ctx, r.db, sessionID, text, fromStatuses)
+func (r *SessionInputRepo) AdmitGuarded(ctx context.Context, sessionID, text, author string, fromStatuses []string) (bool, error) {
+	return AdmitSessionInputGuarded(ctx, r.db, sessionID, text, author, fromStatuses)
 }
 
 func (r *SessionInputRepo) ListAdmitted(ctx context.Context, sessionID string) ([]model.SessionInput, error) {
@@ -81,11 +81,11 @@ func (r *SessionInputRepo) Settle(ctx context.Context, sessionID, status, reason
 	return SettleSessionInputs(ctx, r.db, sessionID, status, reason)
 }
 
-func (r *SessionInputRepo) Takeover(ctx context.Context, sessionID, text string) (bool, error) {
-	return TakeoverSessionInput(ctx, r.db, sessionID, text)
+func (r *SessionInputRepo) Takeover(ctx context.Context, sessionID, text, author string) (bool, error) {
+	return TakeoverSessionInput(ctx, r.db, sessionID, text, author)
 }
 
-func (r *SessionInputRepo) Promote(ctx context.Context, sessionID string, inputID uint64) (string, bool, error) {
+func (r *SessionInputRepo) Promote(ctx context.Context, sessionID string, inputID uint64) (string, string, bool, error) {
 	return PromoteSessionInput(ctx, r.db, sessionID, inputID)
 }
 

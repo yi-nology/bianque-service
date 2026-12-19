@@ -70,13 +70,13 @@ func TestSettleSessionInputs(t *testing.T) {
 func TestTakeoverSessionInput(t *testing.T) {
 	db, ctx := queueFixture(t)
 	_ = AdmitSessionInput(ctx, db, &model.SessionInput{SessionID: "s1", Content: "旧的"})
-	ok, err := TakeoverSessionInput(ctx, db, "s1", "接管句")
+	ok, err := TakeoverSessionInput(ctx, db, "s1", "接管句", "alice")
 	if err != nil || !ok {
 		t.Fatalf("running 会话接管应命中, ok=%v err=%v", ok, err)
 	}
 	rows, _ := ListAdmittedInputs(ctx, db, "s1")
-	if len(rows) != 1 || rows[0].Content != "接管句" || !rows[0].Takeover {
-		t.Fatalf("接管后应仅剩接管条目, got %+v", rows)
+	if len(rows) != 1 || rows[0].Content != "接管句" || !rows[0].Takeover || rows[0].Author != "alice" {
+		t.Fatalf("接管后应仅剩接管条目（含作者）, got %+v", rows)
 	}
 	// 旧条目落 taken_over，可溯源。
 	var old model.SessionInput
@@ -86,7 +86,7 @@ func TestTakeoverSessionInput(t *testing.T) {
 	}
 	// 非 running 会话接管零行。
 	db.Model(&model.Session{}).Where("session_id = ?", "s1").Update("status", model.SessionSucceeded)
-	if ok, _ := TakeoverSessionInput(ctx, db, "s1", "x"); ok {
+	if ok, _ := TakeoverSessionInput(ctx, db, "s1", "x", ""); ok {
 		t.Fatal("终态会话接管应零行")
 	}
 }
@@ -94,7 +94,7 @@ func TestTakeoverSessionInput(t *testing.T) {
 func TestPromoteAndDiscardSessionInput(t *testing.T) {
 	db, ctx := queueFixture(t)
 	_ = AdmitSessionInput(ctx, db, &model.SessionInput{SessionID: "s1", Content: "第一条"})
-	_ = AdmitSessionInput(ctx, db, &model.SessionInput{SessionID: "s1", Content: "第二条"})
+	_ = AdmitSessionInput(ctx, db, &model.SessionInput{SessionID: "s1", Content: "第二条", Author: "bob"})
 	rows, _ := ListAdmittedInputs(ctx, db, "s1")
 
 	// 移除：仅命中一条。
@@ -106,10 +106,10 @@ func TestPromoteAndDiscardSessionInput(t *testing.T) {
 		t.Fatal("重复移除应零行")
 	}
 
-	// 置顶：剩余条目翻接管，其余结算 taken_over。
-	content, ok, err = PromoteSessionInput(ctx, db, "s1", rows[1].ID)
-	if err != nil || !ok || content != "第二条" {
-		t.Fatalf("置顶应命中, ok=%v content=%q err=%v", ok, content, err)
+	// 置顶：剩余条目翻接管，其余结算 taken_over；原始作者随 promoted 条目返回。
+	content, author, ok, err := PromoteSessionInput(ctx, db, "s1", rows[1].ID)
+	if err != nil || !ok || content != "第二条" || author != "bob" {
+		t.Fatalf("置顶应命中并回原作者, ok=%v content=%q author=%q err=%v", ok, content, author, err)
 	}
 	after, _ := ListAdmittedInputs(ctx, db, "s1")
 	if len(after) != 1 || !after[0].Takeover || !strings.HasPrefix(after[0].Content, "第二条") {

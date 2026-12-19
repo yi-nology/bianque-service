@@ -172,6 +172,9 @@ type SessionInput struct {
 	Status    string `gorm:"size:16;index:idx_bq_session_input_session,priority:2" json:"status"` // admitted|consumed|cancelled|discarded
 	// Content 注入文本（admit 时已过 maxInputLen 校验）。
 	Content string `gorm:"type:text" json:"content"`
+	// Author 人类发言人登录身份（LoopForge 消息作者对齐；队列提升/编辑引导发布 user_input
+	// 事件时沿用原始作者，机器/匿名/旧行为空串）。
+	Author string `gorm:"size:64" json:"author,omitempty"`
 	// Takeover 接管注入（ErrSteered 协作中止当前轮，本条是下一轮 prompt 主语）。
 	Takeover bool `json:"takeover,omitempty"`
 	// Reason 结算原因（非 admitted 态时有值）：cancelled_by_user|taken_over|superseded|

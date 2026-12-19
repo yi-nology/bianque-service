@@ -75,7 +75,7 @@ func AdmitSessionInput(ctx context.Context, db *gorm.DB, in *model.SessionInput)
 // QueueSessionInput 旧列追加）：会话行条件 touch（updated_at）充当「未终态」守卫——
 // 与编排终态收敛竞态时零行返回 false，调用方按新状态重判；命中即在 bq_session_input
 // 落 admitted 行，两写单事务。旧实现以 pending_input 追加为守卫兼载体（双源），列退役。
-func AdmitSessionInputGuarded(ctx context.Context, db *gorm.DB, sessionID, text string, fromStatuses []string) (bool, error) {
+func AdmitSessionInputGuarded(ctx context.Context, db *gorm.DB, sessionID, text, author string, fromStatuses []string) (bool, error) {
 	var ok bool
 	err := busyRetry(ctx, db, func(tx *gorm.DB) error {
 		q := tx.Model(&model.Session{}).Where("session_id = ?", sessionID)
@@ -90,7 +90,7 @@ func AdmitSessionInputGuarded(ctx context.Context, db *gorm.DB, sessionID, text 
 			return nil
 		}
 		if err := tx.Create(&model.SessionInput{
-			SessionID: sessionID, Status: InputAdmitted, Content: text,
+			SessionID: sessionID, Status: InputAdmitted, Content: text, Author: author,
 		}).Error; err != nil {
 			return err
 		}
@@ -163,7 +163,7 @@ func discardAdmitted(tx *gorm.DB, sessionID string) error {
 // 零行 = 会话已不在 running，调用方回退排队路径。输入单源化后守卫改为会话行 updated_at
 // 触碰（旧实现覆写 pending_input 列兼作载体——列退役）。单事务保证「清旧+插新」原子，
 // 并发注入不会出现两条 takeover 同时存活。
-func TakeoverSessionInput(ctx context.Context, db *gorm.DB, sessionID, text string) (bool, error) {
+func TakeoverSessionInput(ctx context.Context, db *gorm.DB, sessionID, text, author string) (bool, error) {
 	var ok bool
 	err := busyRetry(ctx, db, func(tx *gorm.DB) error {
 		// 会话行守卫：带行锁语义的条件 UPDATE（方言中立——SELECT 后 UPDATE 在双方言
@@ -181,7 +181,7 @@ func TakeoverSessionInput(ctx context.Context, db *gorm.DB, sessionID, text stri
 			return err
 		}
 		if err := tx.Create(&model.SessionInput{
-			SessionID: sessionID, Status: InputAdmitted, Content: text, Takeover: true,
+			SessionID: sessionID, Status: InputAdmitted, Content: text, Author: author, Takeover: true,
 		}).Error; err != nil {
 			return err
 		}
@@ -192,9 +192,10 @@ func TakeoverSessionInput(ctx context.Context, db *gorm.DB, sessionID, text stri
 }
 
 // PromoteSessionInput 队列条目置为接管（P2-3 promote）：条目须仍 admitted；其余条目按
-// takeover 语义结算。返回 (条目内容, 是否命中)。
-func PromoteSessionInput(ctx context.Context, db *gorm.DB, sessionID string, inputID uint64) (string, bool, error) {
-	var content string
+// takeover 语义结算。返回 (条目内容, 原始作者, 是否命中)——作者沿用准入时记录（队列提升
+// 发布的 user_input 事件保持原发言人，不因谁点「引导」而漂移）。
+func PromoteSessionInput(ctx context.Context, db *gorm.DB, sessionID string, inputID uint64) (string, string, bool, error) {
+	var content, author string
 	var ok bool
 	err := busyRetry(ctx, db, func(tx *gorm.DB) error {
 		var row model.SessionInput
@@ -222,10 +223,10 @@ func PromoteSessionInput(ctx context.Context, db *gorm.DB, sessionID string, inp
 		}).Error; err != nil {
 			return err
 		}
-		content, ok = row.Content, true
+		content, author, ok = row.Content, row.Author, true
 		return nil
 	})
-	return content, ok, err
+	return content, author, ok, err
 }
 
 // UpdateSessionInput 编辑排队条目内容（P2-3 编辑/引导）：仅 admitted 可改；会话运行态

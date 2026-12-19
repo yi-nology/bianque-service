@@ -122,7 +122,7 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 			if _, err := s.repos().Inputs.Settle(ctx, sessionID, repo.InputDiscarded, repo.InputReasonSuperseded); err != nil {
 				return nil, false, err
 			}
-			if err := s.repos().Inputs.Admit(ctx, &model.SessionInput{SessionID: sessionID, Content: text}); err != nil {
+			if err := s.repos().Inputs.Admit(ctx, &model.SessionInput{SessionID: sessionID, Content: text, Author: author}); err != nil {
 				return nil, false, err
 			}
 			ok, err := s.repos().Sessions.ReopenTerminal(ctx, sessionID)
@@ -150,7 +150,7 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 			// 0 行 = 恰好收敛出 running，重读重判回退排队 → 事件 → ErrSteered 协作中止。
 			// CancelCause 未命中不报错——编排收尾的排队检查会自动续跑本消息，体验降级
 			// 为「本轮结束后续跑」（degraded 供前端提示）。
-			ok, err := s.repos().Inputs.Takeover(ctx, sessionID, text)
+			ok, err := s.repos().Inputs.Takeover(ctx, sessionID, text, author)
 			if err != nil {
 				return nil, false, err
 			}
@@ -170,7 +170,7 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 			if err := s.queueClampCheck(ctx, sessionID, len(text)); err != nil {
 				return nil, false, err
 			}
-			ok, err := s.repos().Inputs.AdmitGuarded(ctx, sessionID, text,
+			ok, err := s.repos().Inputs.AdmitGuarded(ctx, sessionID, text, author,
 				[]string{model.SessionCreated, model.SessionRunning, model.SessionWaitingApproval, model.SessionPaused})
 			if err != nil {
 				return nil, false, err
@@ -271,7 +271,7 @@ func (s *SessionSvc) QueueDelete(ctx context.Context, sessionID string, inputID 
 // 返回冲突。degraded=true = 取消句柄未命中（编排恰在收尾/他副本），降级排队续跑。
 func (s *SessionSvc) QueuePromote(ctx context.Context, sessionID string, inputID uint64) (*model.Session, bool, error) {
 	ctx = tenant.WithoutScope(ctx) // 团队共享面逃生（见文件头注）
-	content, ok, err := s.repos().Inputs.Promote(ctx, sessionID, inputID)
+	content, author, ok, err := s.repos().Inputs.Promote(ctx, sessionID, inputID)
 	if err != nil {
 		return nil, false, err
 	}
@@ -290,7 +290,7 @@ func (s *SessionSvc) QueuePromote(ctx context.Context, sessionID string, inputID
 			atts = toInputAtts(rows)
 		}
 	}
-	s.sched.PublishUserInput(sessionID, got.CaseID, content, "", true, true, atts)
+	s.sched.PublishUserInput(sessionID, got.CaseID, content, author, true, true, atts)
 	hit := s.sched.CancelCause(sessionID, scheduler.ErrSteered)
 	return got, !hit, nil
 }

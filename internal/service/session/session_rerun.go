@@ -92,7 +92,7 @@ func (s *SessionSvc) RerunNode(ctx context.Context, sessionID, nodeID, mode stri
 	if _, err := s.repos().Inputs.Settle(ctx, sessionID, repo.InputDiscarded, repo.InputReasonSuperseded); err != nil {
 		return nil, err
 	}
-	if err := repo.AdmitSessionInput(ctx, s.db, &model.SessionInput{SessionID: sessionID, Content: raw}); err != nil {
+	if err := repo.AdmitSessionInput(ctx, s.db, &model.SessionInput{SessionID: sessionID, Content: raw, Author: inputAuthor(v)}); err != nil {
 		return nil, err
 	}
 	ok, err := s.repos().Sessions.ReopenTerminal(ctx, sessionID)

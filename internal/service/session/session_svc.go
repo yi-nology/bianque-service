@@ -421,7 +421,8 @@ func (s *SessionSvc) admitSessionPolicy(v identity.Viewer, creator, policyMode s
 
 // MaxCustomInstruction 会话级自定义设定限长（rune）：设定整轮注入每个 LLM 环节的系统
 // 提示，限长防上下文被单会话设定撑爆（assemble 侧另有同值防御截断，双层不互信）。
-const MaxCustomInstruction = 2000
+// LoopForge「AI 助手设置 · 自定义规则」上限 4000 对齐（个人偏好预填进会话设定，两限同值）。
+const MaxCustomInstruction = 4000
 
 // normalizeCustomInstruction 会话设定归一：TrimSpace、空串放行（=清除）、限长校验。
 // Create 与 SetSessionInstruction 共用（同一口径两入口）。

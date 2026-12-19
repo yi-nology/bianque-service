@@ -43,6 +43,7 @@ struct SessionView {
     34: optional i64 cost_unpriced_calls (api.json="cost_unpriced_calls") // #29：未配价调用数（>0 ⇒ cost_usd 只是已配价部分）
     35: optional string cost_status (api.json="cost_status") // #29 成本口径：estimated|partial|unknown（空=无 LLM 调用）
     36: optional string project_id (api.json="project_id") // 项目空间归属（0.23；空=未归属）
+    37: optional string requirement_id (api.json="requirement_id") // 主需求回链（需求 ID 十进制串；空=未关联；LoopForge 会话主需求对齐）
 }
 
 // ── 会话对话模式（批次四十，对标 ZCode runtime_mode）──
@@ -61,7 +62,7 @@ struct SetSessionModeView {
 
 struct SetSessionInstructionReq {
     1: string session_id          (api.path="session_id")
-    2: string instruction         (api.json="instruction")  // 自由文本（≤2000 字）；空串=清除
+    2: string instruction         (api.json="instruction")  // 自由文本（≤4000 字）；空串=清除
 }
 
 struct SetSessionInstructionView {

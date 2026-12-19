@@ -1,5 +1,5 @@
-// 助手个人偏好 handler（0.20 LoopForge「AI 助手偏好」对齐）：
-// 登录用户自助读写；只影响新会话缺省值（规则/思考档/策略档）。
+// 助手个人偏好 handler（0.20 LoopForge「AI 助手设置」对齐）：
+// 登录用户自助读写：新会话缺省值（规则/思考档/策略档）+ 消息发送方式（steer_on_send）。
 package bianque
 
 import (
@@ -13,7 +13,10 @@ import (
 )
 
 func prefViewOf(p pref.Pref) *auth.UserPrefView {
-	return &auth.UserPrefView{CustomRules: p.CustomRules, Thinking: p.Thinking, PolicyMode: p.PolicyMode}
+	return &auth.UserPrefView{
+		CustomRules: p.CustomRules, Thinking: p.Thinking, PolicyMode: p.PolicyMode,
+		SteerOnSend: p.SteerOnSend,
+	}
 }
 
 func (authHandlers) GetMyPreferences(ctx context.Context, c *app.RequestContext) {
@@ -46,6 +49,7 @@ func (authHandlers) UpdateMyPreferences(ctx context.Context, c *app.RequestConte
 	}
 	p, err := deps.Prefs.Save(ctx, viewerOf(c).Identity, pref.Pref{
 		CustomRules: req.CustomRules, Thinking: req.Thinking, PolicyMode: req.PolicyMode,
+		SteerOnSend: req.SteerOnSend,
 	})
 	if err != nil {
 		failCoded(ctx, c, err)

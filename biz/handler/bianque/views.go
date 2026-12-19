@@ -85,6 +85,8 @@ func toSessionView(s *model.Session) *session.SessionView {
 		Creator:           optStr(s.Creator),
 		// 0.23：项目空间归属（空=未归属）。
 		ProjectID: optStr(s.ProjectID),
+		// 主需求回链（LoopForge 会话主需求对齐；空=未关联）。
+		RequirementID: optStr(s.RequirementID),
 	}
 }
 

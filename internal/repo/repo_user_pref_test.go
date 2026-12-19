@@ -34,19 +34,19 @@ func TestUserPrefRepoRoundTrip(t *testing.T) {
 	if p, err := GetUserPref(ctx, db, ""); err != nil || p != nil {
 		t.Fatalf("空身份应 (nil,nil): %+v err=%v", p, err)
 	}
-	if err := UpsertUserPref(ctx, db, &model.UserPref{Username: "alice", CustomRules: "规则A", Thinking: "on"}); err != nil {
+	if err := UpsertUserPref(ctx, db, &model.UserPref{Username: "alice", CustomRules: "规则A", Thinking: "on", SteerOnSend: true}); err != nil {
 		t.Fatalf("首写: %v", err)
 	}
 	got, err := GetUserPref(ctx, db, "alice")
-	if err != nil || got == nil || got.CustomRules != "规则A" || got.Thinking != "on" {
+	if err != nil || got == nil || got.CustomRules != "规则A" || got.Thinking != "on" || !got.SteerOnSend {
 		t.Fatalf("读回不符: %+v err=%v", got, err)
 	}
 	if err := UpsertUserPref(ctx, db, &model.UserPref{Username: "alice", CustomRules: "规则B", PolicyMode: "plan"}); err != nil {
 		t.Fatalf("覆盖写: %v", err)
 	}
 	got, err = GetUserPref(ctx, db, "alice")
-	if err != nil || got.CustomRules != "规则B" || got.PolicyMode != "plan" || got.Thinking != "" {
-		t.Fatalf("覆盖写读回不符: %+v err=%v", got, err)
+	if err != nil || got.CustomRules != "规则B" || got.PolicyMode != "plan" || got.Thinking != "" || got.SteerOnSend {
+		t.Fatalf("覆盖写读回不符（steer_on_send 应随覆盖写回 false）: %+v err=%v", got, err)
 	}
 	if err := UpsertUserPref(ctx, db, &model.UserPref{}); err == nil {
 		t.Fatal("空身份应拒绝")

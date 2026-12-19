@@ -5001,16 +5001,18 @@ func (p *UserDataEraseView) String() string {
 
 }
 
-// 助手个人偏好（0.20 LoopForge「AI 助手偏好」对齐）：新会话缺省值单点。
-// 只影响**新建会话**（会话设定/思考档/执行策略档）；显式请求压过偏好；
-// 策略档仍过 admitSessionPolicy 同一道闸（审批分离开启时 auto/full 照旧被钳）。
+// 助手个人偏好（0.20 LoopForge「AI 助手设置」对齐）：新会话缺省值 + 消息发送方式单点。
+// 规则/思考档/策略档只影响**新建会话**（显式请求压过偏好；策略档仍过 admitSessionPolicy
+// 同一道闸，审批分离开启时 auto/full 照旧被钳）；steer_on_send 影响会话内发送行为。
 type UserPrefView struct {
-	// ≤2000 字；新会话预填为会话设定
+	// ≤4000 字；新会话预填为会话设定
 	CustomRules string `thrift:"custom_rules,1" form:"custom_rules" json:"custom_rules" query:"custom_rules"`
 	// ''|auto|on|off（空=平台缺省 auto）
 	Thinking string `thrift:"thinking,2" form:"thinking" json:"thinking" query:"thinking"`
 	// ''|confirm|auto|plan|full（空=平台缺省 confirm）
 	PolicyMode string `thrift:"policy_mode,3" form:"policy_mode" json:"policy_mode" query:"policy_mode"`
+	// 生成中发送消息：true=立即发送（引导/接管），false=排队（缺省）
+	SteerOnSend bool `thrift:"steer_on_send,4" form:"steer_on_send" json:"steer_on_send" query:"steer_on_send"`
 }
 
 func NewUserPrefView() *UserPrefView {
@@ -5032,10 +5034,15 @@ func (p *UserPrefView) GetPolicyMode() (v string) {
 	return p.PolicyMode
 }
 
+func (p *UserPrefView) GetSteerOnSend() (v bool) {
+	return p.SteerOnSend
+}
+
 var fieldIDToName_UserPrefView = map[int16]string{
 	1: "custom_rules",
 	2: "thinking",
 	3: "policy_mode",
+	4: "steer_on_send",
 }
 
 func (p *UserPrefView) Read(iprot thrift.TProtocol) (err error) {
@@ -5076,6 +5083,14 @@ func (p *UserPrefView) Read(iprot thrift.TProtocol) (err error) {
 		case 3:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField3(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 4:
+			if fieldTypeId == thrift.BOOL {
+				if err = p.ReadField4(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -5143,6 +5158,17 @@ func (p *UserPrefView) ReadField3(iprot thrift.TProtocol) error {
 	p.PolicyMode = _field
 	return nil
 }
+func (p *UserPrefView) ReadField4(iprot thrift.TProtocol) error {
+
+	var _field bool
+	if v, err := iprot.ReadBool(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.SteerOnSend = _field
+	return nil
+}
 
 func (p *UserPrefView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -5160,6 +5186,10 @@ func (p *UserPrefView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField3(oprot); err != nil {
 			fieldId = 3
+			goto WriteFieldError
+		}
+		if err = p.writeField4(oprot); err != nil {
+			fieldId = 4
 			goto WriteFieldError
 		}
 	}
@@ -5231,6 +5261,23 @@ WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
 }
 
+func (p *UserPrefView) writeField4(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("steer_on_send", thrift.BOOL, 4); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteBool(p.SteerOnSend); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 end error: ", p), err)
+}
+
 func (p *UserPrefView) String() string {
 	if p == nil {
 		return "<nil>"
@@ -5243,6 +5290,7 @@ type UpdateUserPrefReq struct {
 	CustomRules string `thrift:"custom_rules,1" form:"custom_rules" json:"custom_rules" query:"custom_rules"`
 	Thinking    string `thrift:"thinking,2" form:"thinking" json:"thinking" query:"thinking"`
 	PolicyMode  string `thrift:"policy_mode,3" form:"policy_mode" json:"policy_mode" query:"policy_mode"`
+	SteerOnSend bool   `thrift:"steer_on_send,4" form:"steer_on_send" json:"steer_on_send" query:"steer_on_send"`
 }
 
 func NewUpdateUserPrefReq() *UpdateUserPrefReq {
@@ -5264,10 +5312,15 @@ func (p *UpdateUserPrefReq) GetPolicyMode() (v string) {
 	return p.PolicyMode
 }
 
+func (p *UpdateUserPrefReq) GetSteerOnSend() (v bool) {
+	return p.SteerOnSend
+}
+
 var fieldIDToName_UpdateUserPrefReq = map[int16]string{
 	1: "custom_rules",
 	2: "thinking",
 	3: "policy_mode",
+	4: "steer_on_send",
 }
 
 func (p *UpdateUserPrefReq) Read(iprot thrift.TProtocol) (err error) {
@@ -5308,6 +5361,14 @@ func (p *UpdateUserPrefReq) Read(iprot thrift.TProtocol) (err error) {
 		case 3:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField3(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 4:
+			if fieldTypeId == thrift.BOOL {
+				if err = p.ReadField4(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -5375,6 +5436,17 @@ func (p *UpdateUserPrefReq) ReadField3(iprot thrift.TProtocol) error {
 	p.PolicyMode = _field
 	return nil
 }
+func (p *UpdateUserPrefReq) ReadField4(iprot thrift.TProtocol) error {
+
+	var _field bool
+	if v, err := iprot.ReadBool(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.SteerOnSend = _field
+	return nil
+}
 
 func (p *UpdateUserPrefReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -5392,6 +5464,10 @@ func (p *UpdateUserPrefReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField3(oprot); err != nil {
 			fieldId = 3
+			goto WriteFieldError
+		}
+		if err = p.writeField4(oprot); err != nil {
+			fieldId = 4
 			goto WriteFieldError
 		}
 	}
@@ -5461,6 +5537,23 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
+}
+
+func (p *UpdateUserPrefReq) writeField4(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("steer_on_send", thrift.BOOL, 4); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteBool(p.SteerOnSend); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 end error: ", p), err)
 }
 
 func (p *UpdateUserPrefReq) String() string {

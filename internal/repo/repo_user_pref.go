@@ -38,7 +38,7 @@ func UpsertUserPref(ctx context.Context, db *gorm.DB, p *model.UserPref) error {
 	}
 	err := db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "username"}},
-		DoUpdates: clause.AssignmentColumns([]string{"custom_rules", "thinking", "policy_mode", "updated_at"}),
+		DoUpdates: clause.AssignmentColumns([]string{"custom_rules", "thinking", "policy_mode", "steer_on_send", "updated_at"}),
 	}).Create(p).Error
 	if err != nil {
 		return errors.Wrap(err, "保存助手偏好失败", "username", p.Username)

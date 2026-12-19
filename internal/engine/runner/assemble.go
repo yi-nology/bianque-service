@@ -23,7 +23,8 @@ const customInstructionHeader = "## 会话设定（本会话用户自定义；�
 
 // customInstructionMaxRunes assemble 侧防御截断（与服务层限长同值，双层不互信——
 // 直写库/旧数据绕过服务层校验的行不至于撑爆系统提示）。
-const customInstructionMaxRunes = 2000
+// 4000 与 service/session.MaxCustomInstruction、LoopForge 自定义规则上限对齐。
+const customInstructionMaxRunes = 4000
 
 // defensePrompt 引擎强制注入的防线段（对齐被替代项目 kyaiops-filter.js 的 DEFENSE_PROMPT）——
 // 不依赖模型自觉读取全局规则文档。

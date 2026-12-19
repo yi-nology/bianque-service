@@ -66,6 +66,8 @@ type SessionView struct {
 	CostStatus *string `thrift:"cost_status,35,optional" form:"cost_status" json:"cost_status,omitempty" query:"cost_status"`
 	// 项目空间归属（0.23；空=未归属）
 	ProjectID *string `thrift:"project_id,36,optional" form:"project_id" json:"project_id,omitempty" query:"project_id"`
+	// 主需求回链（需求 ID 十进制串；空=未关联；LoopForge 会话主需求对齐）
+	RequirementID *string `thrift:"requirement_id,37,optional" form:"requirement_id" json:"requirement_id,omitempty" query:"requirement_id"`
 }
 
 func NewSessionView() *SessionView {
@@ -245,6 +247,15 @@ func (p *SessionView) GetProjectID() (v string) {
 	return *p.ProjectID
 }
 
+var SessionView_RequirementID_DEFAULT string
+
+func (p *SessionView) GetRequirementID() (v string) {
+	if !p.IsSetRequirementID() {
+		return SessionView_RequirementID_DEFAULT
+	}
+	return *p.RequirementID
+}
+
 var fieldIDToName_SessionView = map[int16]string{
 	1:  "session_id",
 	2:  "case_id",
@@ -281,6 +292,7 @@ var fieldIDToName_SessionView = map[int16]string{
 	34: "cost_unpriced_calls",
 	35: "cost_status",
 	36: "project_id",
+	37: "requirement_id",
 }
 
 func (p *SessionView) IsSetTeamSlug() bool {
@@ -305,6 +317,10 @@ func (p *SessionView) IsSetCostStatus() bool {
 
 func (p *SessionView) IsSetProjectID() bool {
 	return p.ProjectID != nil
+}
+
+func (p *SessionView) IsSetRequirementID() bool {
+	return p.RequirementID != nil
 }
 
 func (p *SessionView) Read(iprot thrift.TProtocol) (err error) {
@@ -601,6 +617,14 @@ func (p *SessionView) Read(iprot thrift.TProtocol) (err error) {
 		case 36:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField36(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 37:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField37(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -1020,6 +1044,17 @@ func (p *SessionView) ReadField36(iprot thrift.TProtocol) error {
 	p.ProjectID = _field
 	return nil
 }
+func (p *SessionView) ReadField37(iprot thrift.TProtocol) error {
+
+	var _field *string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.RequirementID = _field
+	return nil
+}
 
 func (p *SessionView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -1165,6 +1200,10 @@ func (p *SessionView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField36(oprot); err != nil {
 			fieldId = 36
+			goto WriteFieldError
+		}
+		if err = p.writeField37(oprot); err != nil {
+			fieldId = 37
 			goto WriteFieldError
 		}
 	}
@@ -1790,6 +1829,25 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 36 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 36 end error: ", p), err)
+}
+
+func (p *SessionView) writeField37(oprot thrift.TProtocol) (err error) {
+	if p.IsSetRequirementID() {
+		if err = oprot.WriteFieldBegin("requirement_id", thrift.STRING, 37); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.RequirementID); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 37 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 37 end error: ", p), err)
 }
 
 func (p *SessionView) String() string {

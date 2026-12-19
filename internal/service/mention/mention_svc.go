@@ -1,6 +1,7 @@
 // Package mention -- @ 引用标记的宿主检索渲染面（M1b-2，service issue #17）：
-// 实现 contract.MentionResolver（skill/knowledge/file/requirement/run 五类型），
-// 并提供整输入的解析→检索→组装（RenderBlock，单 ref 失败降级占位不阻断编排）。
+// 实现 contract.MentionResolver（skill/knowledge/file/requirement/run/chain/
+// automation/host/cluster 九类型，与前端 @ 候选分组一一对应），并提供整输入的
+// 解析→检索→组装（RenderBlock，单 ref 失败降级占位不阻断编排）。
 //
 // 隔离/作用域纪律：
 //   - file：按 file_id 取行后校验 SessionID 匹配（Bind 落的绑定是作用域事实源），
@@ -11,6 +12,8 @@
 //     否则占位「未找到或不可见」（不泄露他团队需求存在性）。
 //   - run：按 session_id 取目标会话，仅当与当前会话同创建者/同团队（或即本会话）
 //     时渲染标题/状态/终报摘要，否则占位。
+//   - chain/automation：全局（TeamID 空）/同创建者/同团队会话可见，否则占位。
+//   - host/cluster：无 DB 面，仅标注「当前会话目标」或「引用目标，非当前会话诊断目标」。
 //
 // 全程只读 + fail-open：任何检索失败=占位文案，永不阻断编排。
 package mention
@@ -39,7 +42,7 @@ import (
 
 // MentionRef 一个已解析的引用标记（Type 闭集见 MentionTypes）。
 type MentionRef struct {
-	Type string // skill | knowledge | file | requirement | run
+	Type string // skill | knowledge | file | requirement | run | chain | automation | host | cluster
 	Name string // 标记名段（非空；前后空白已裁）
 }
 
@@ -51,11 +54,15 @@ var MentionTypes = map[string]bool{
 	"file":        true,
 	"requirement": true,
 	"run":         true,
+	"chain":       true,
+	"automation":  true,
+	"host":        true,
+	"cluster":     true,
 }
 
 // mentionRe [@type:name] 形态：type 限词表成员（解析即校验）；name 段禁定界符
 // [ ] 与换行。
-var mentionRe = regexp.MustCompile(`\[@(skill|knowledge|file|requirement|run):([^\[\]\r\n]+)\]`)
+var mentionRe = regexp.MustCompile(`\[@(skill|knowledge|file|requirement|run|chain|automation|host|cluster):([^\[\]\r\n]+)\]`)
 
 // ParseMentions 解析输入中的全部引用标记（出现序；去重由 RenderBlock 负责）。
 // fail-open：未知 type/空名段不产出，原文透传——标记是只读增强面。
@@ -110,6 +117,14 @@ func (s *Svc) Resolve(ctx context.Context, sessionID string, ref MentionRef) (st
 		return s.resolveRequirement(ctx, sessionID, ref.Name), nil
 	case "run":
 		return s.resolveRun(ctx, sessionID, ref.Name), nil
+	case "chain":
+		return s.resolveChain(ctx, sessionID, ref.Name), nil
+	case "automation":
+		return s.resolveAutomation(ctx, sessionID, ref.Name), nil
+	case "host":
+		return s.resolveTarget(ctx, sessionID, ref.Name, false), nil
+	case "cluster":
+		return s.resolveTarget(ctx, sessionID, ref.Name, true), nil
 	default:
 		return "", nil
 	}
@@ -313,4 +328,110 @@ func (s *Svc) resolveRun(ctx context.Context, sessionID, name string) string {
 		parts = append(parts, "终报摘要：\n"+excerpt)
 	}
 	return strings.Join(parts, " · ")
+}
+
+// canSeeChain 工作流可见性：全局链（TeamID 空）全员可用；团队链仅同创建者/同团队。
+func canSeeChain(cur *model.Session, tpl *model.ChainTemplate) bool {
+	if cur == nil || tpl == nil {
+		return false
+	}
+	if tpl.TeamID == "" {
+		return true
+	}
+	if cur.Creator != "" && tpl.CreatedBy != "" && cur.Creator == tpl.CreatedBy {
+		return true
+	}
+	return cur.TeamID != "" && tpl.TeamID == cur.TeamID
+}
+
+// canSeeAutomation 定时任务可见性：全局规则（TeamID 空）全员可用；团队规则仅同创建者/同团队。
+func canSeeAutomation(cur *model.Session, a *model.Automation) bool {
+	if cur == nil || a == nil {
+		return false
+	}
+	if a.TeamID == "" {
+		return true
+	}
+	if cur.Creator != "" && a.CreatedBy != "" && cur.Creator == a.CreatedBy {
+		return true
+	}
+	return cur.TeamID != "" && a.TeamID == cur.TeamID
+}
+
+// resolveChain 工作流引用（LoopForge @LOOP 对齐）：slug/id → 名称/状态/说明；不可见占位。
+func (s *Svc) resolveChain(ctx context.Context, sessionID, name string) string {
+	if s.db == nil {
+		return fmt.Sprintf("（工作流 %s：编排面未装配）", name)
+	}
+	cur := s.currentSessionForMention(ctx, sessionID)
+	tpl, err := repo.GetChainTemplateBySlug(tenant.WithoutScope(ctx), s.db, name)
+	if err != nil {
+		tpl, err = repo.GetChainTemplate(tenant.WithoutScope(ctx), s.db, name)
+	}
+	if err != nil || !canSeeChain(cur, tpl) {
+		return fmt.Sprintf("（工作流 %s：未找到或不可见）", name)
+	}
+	state := "停用"
+	if tpl.Enabled {
+		state = "启用"
+	}
+	parts := []string{
+		fmt.Sprintf("工作流「%s」（%s）", tpl.Name, tpl.Slug),
+		"状态 " + state,
+	}
+	if desc := strings.TrimSpace(tpl.Description); desc != "" {
+		cut, _ := textutil.TruncRunes(desc, 300)
+		parts = append(parts, "说明 "+cut)
+	}
+	return strings.Join(parts, " · ")
+}
+
+// resolveAutomation 定时任务引用（LoopForge @ 定时任务对齐）：id → 标题/调度/入口/目标/
+// 状态/到点输入（≤200 rune）；不可见占位。
+func (s *Svc) resolveAutomation(ctx context.Context, sessionID, name string) string {
+	if s.db == nil {
+		return fmt.Sprintf("（定时任务 %s：自动化面未装配）", name)
+	}
+	cur := s.currentSessionForMention(ctx, sessionID)
+	a, err := repo.GetAutomation(tenant.WithoutScope(ctx), s.db, name)
+	if err != nil || !canSeeAutomation(cur, a) {
+		return fmt.Sprintf("（定时任务 %s：未找到或不可见）", name)
+	}
+	parts := []string{fmt.Sprintf("定时任务「%s」（%s）", a.Title, a.ID)}
+	if a.TriggerType == "cron" && a.CronExpr != "" {
+		parts = append(parts, "调度 "+a.CronExpr)
+	} else if a.RunAt != nil {
+		parts = append(parts, "调度 一次性 "+a.RunAt.Format("2006-01-02 15:04"))
+	}
+	if a.Entry != "" {
+		parts = append(parts, "入口 "+a.Entry)
+	}
+	if a.Host != "" {
+		parts = append(parts, "主机 "+a.Host)
+	} else if a.Cluster != "" {
+		parts = append(parts, "集群 "+a.Cluster)
+	}
+	if a.Status != "" {
+		parts = append(parts, "状态 "+a.Status)
+	}
+	if input := strings.TrimSpace(a.Input); input != "" {
+		cut, _ := textutil.TruncRunes(input, 200)
+		parts = append(parts, "到点输入："+cut)
+	}
+	return strings.Join(parts, " · ")
+}
+
+// resolveTarget 主机/集群引用：无 DB 面，仅标注当前会话目标 vs 外部引用（帮模型消歧）.
+func (s *Svc) resolveTarget(ctx context.Context, sessionID, name string, cluster bool) string {
+	cur := s.currentSessionForMention(ctx, sessionID)
+	if cluster {
+		if cur != nil && cur.Cluster != "" && cur.Cluster == name {
+			return fmt.Sprintf("集群 %s（当前会话目标集群）", name)
+		}
+		return fmt.Sprintf("集群 %s（引用目标，非当前会话诊断目标）", name)
+	}
+	if cur != nil && cur.Host != "" && cur.Host == name {
+		return fmt.Sprintf("主机 %s（当前会话目标主机）", name)
+	}
+	return fmt.Sprintf("主机 %s（引用目标，非当前会话诊断目标）", name)
 }

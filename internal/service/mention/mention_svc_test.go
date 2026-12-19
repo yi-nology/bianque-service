@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/glebarez/sqlite"
 	rag "github.com/oagentkit/rag"
@@ -22,7 +23,8 @@ func fixture(t *testing.T) (*Svc, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Attachment{}, &model.Requirement{}, &model.Session{}); err != nil {
+	if err := db.AutoMigrate(&model.Attachment{}, &model.Requirement{}, &model.Session{},
+		&model.ChainTemplate{}, &model.Automation{}); err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
@@ -190,10 +192,69 @@ func TestRenderBlockRequirementAndRun(t *testing.T) {
 	}
 }
 
-// TestParseMentionsRequirementRun 新类型解析：requirement / run 进词表，保序不串位。
+// TestParseMentionsRequirementRun 新类型解析：requirement/run/chain/automation/host/cluster 进词表。
 func TestParseMentionsRequirementRun(t *testing.T) {
-	refs := ParseMentions("看 [@requirement:7] 和 [@run:sess-1225-abcd]")
-	if len(refs) != 2 || refs[0] != (MentionRef{Type: "requirement", Name: "7"}) || refs[1] != (MentionRef{Type: "run", Name: "sess-1225-abcd"}) {
-		t.Fatalf("requirement/run parse failed: %+v", refs)
+	refs := ParseMentions("看 [@requirement:7] [@run:sess-1225-abcd] [@chain:disk-full] [@automation:auto-1] [@host:node-1] [@cluster:prod]")
+	if len(refs) != 6 {
+		t.Fatalf("want 6 refs, got %+v", refs)
+	}
+	want := []MentionRef{
+		{Type: "requirement", Name: "7"},
+		{Type: "run", Name: "sess-1225-abcd"},
+		{Type: "chain", Name: "disk-full"},
+		{Type: "automation", Name: "auto-1"},
+		{Type: "host", Name: "node-1"},
+		{Type: "cluster", Name: "prod"},
+	}
+	for i, w := range want {
+		if refs[i] != w {
+			t.Fatalf("ref[%d] want %+v got %+v", i, w, refs[i])
+		}
+	}
+}
+
+// TestRenderBlockChainAutomationTargets 工作流/定时任务/主机/集群引用解析 + 团队隔离 +
+// 当前目标 vs 外部引用标注。
+func TestRenderBlockChainAutomationTargets(t *testing.T) {
+	svc, _ := fixture(t)
+	ctx := context.Background()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(svc.db.Create(&model.Session{SessionID: "s1", CaseID: "c1", Creator: "alice", TeamID: "t1",
+		Host: "node-1", Cluster: "prod-cluster", Title: "当前会话", Status: model.SessionRunning}).Error)
+	must(svc.db.Create(&model.ChainTemplate{ID: "chain-1", Slug: "disk-full", Name: "磁盘满排查",
+		Description: "容量巡检与清理建议", Enabled: true, TeamID: "t1", CreatedBy: "bob"}).Error)
+	must(svc.db.Create(&model.ChainTemplate{ID: "chain-2", Slug: "foreign-chain", Name: "外部链",
+		TeamID: "t2", CreatedBy: "carol"}).Error)
+	runAt := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+	must(svc.db.Create(&model.Automation{ID: "auto-1", Title: "每夜巡检", TriggerType: "cron",
+		CronExpr: "0 2 * * *", Entry: "patrol", Host: "node-1", Input: "检查磁盘并汇报",
+		Status: "active", TeamID: "t1", CreatedBy: "bob"}).Error)
+	must(svc.db.Create(&model.Automation{ID: "auto-2", Title: "一次性任务", TriggerType: "run_at",
+		RunAt: &runAt, TeamID: "t2", CreatedBy: "carol"}).Error)
+
+	got := svc.RenderBlock(ctx, "s1", "用 [@chain:disk-full] 和 [@automation:auto-1] 看 [@host:node-1] [@cluster:prod-cluster]")
+	for _, want := range []string{"磁盘满排查", "容量巡检与清理建议", "每夜巡检", "0 2 * * *", "入口 patrol", "检查磁盘并汇报", "当前会话目标主机", "当前会话目标集群"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("want %q in block, got %q", want, got)
+		}
+	}
+
+	got = svc.RenderBlock(ctx, "s1", "[@chain:foreign-chain] [@automation:auto-2] 看 [@host:other] [@cluster:other-cluster]")
+	if strings.Contains(got, "外部链") || strings.Contains(got, "一次性任务") {
+		t.Fatalf("foreign chain/automation leaked: %q", got)
+	}
+	if strings.Count(got, "未找到或不可见") != 2 {
+		t.Fatalf("foreign placeholders expected twice, got %q", got)
+	}
+	if !strings.Contains(got, "引用目标，非当前会话诊断目标") || !strings.Contains(got, "主机 other") || !strings.Contains(got, "集群 other-cluster") {
+		t.Fatalf("external target annotation expected, got %q", got)
+	}
+	if got := svc.RenderBlock(ctx, "missing-session", "[@chain:disk-full]"); strings.Contains(got, "磁盘满排查") {
+		t.Fatalf("missing current session must fail closed: %q", got)
 	}
 }

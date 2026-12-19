@@ -33,17 +33,17 @@ require (
 	github.com/oagentkit/toolgate v0.18.0
 	github.com/oagentkit/toolname v0.2.1
 	github.com/oagentkit/tools v0.19.1
-	github.com/oekit/authx v0.19.1
+	github.com/oekit/authx v0.20.0
 	github.com/oekit/bootstrap v0.9.2
 	github.com/oekit/bootstrap/nacos v0.3.28
 	github.com/oekit/concurrency v0.51.0
-	github.com/oekit/gormx v0.17.1
+	github.com/oekit/gormx v0.18.0
 	github.com/oekit/hertz v0.19.3
 	github.com/oekit/logx v0.15.1
 	github.com/oekit/metrics v0.4.4
 	github.com/oekit/middleware v0.31.0
 	github.com/oekit/network v0.16.0
-	github.com/oekit/pkg v0.82.0
+	github.com/oekit/pkg v0.84.0
 	github.com/oekit/registry/nacos v0.4.2
 	github.com/oekit/timertask v0.6.4
 	github.com/oekit/timertask/redis v0.5.1

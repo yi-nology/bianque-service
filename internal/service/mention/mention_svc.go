@@ -1,12 +1,16 @@
 // Package mention -- @ 引用标记的宿主检索渲染面（M1b-2，service issue #17）：
-// 实现 contract.MentionResolver（skill/knowledge/file 三类型），并提供整输入的
-// 解析→检索→组装（RenderBlock，单 ref 失败降级占位不阻断编排）。
+// 实现 contract.MentionResolver（skill/knowledge/file/requirement/run 五类型），
+// 并提供整输入的解析→检索→组装（RenderBlock，单 ref 失败降级占位不阻断编排）。
 //
 // 隔离/作用域纪律：
 //   - file：按 file_id 取行后校验 SessionID 匹配（Bind 落的绑定是作用域事实源），
 //     不匹配=不存在语义（不泄露他会话附件存在性）；文本读盘 capped，二进制占位。
 //   - skill：平台库全文（Library.Get；技能面已有平台级读闸，注入不额外收窄）。
 //   - knowledge：rag Retrieve（topK=2；KB nil=占位降级）。
+//   - requirement：按编号取需求，仅当与当前会话同创建者或同团队时渲染摘要，
+//     否则占位「未找到或不可见」（不泄露他团队需求存在性）。
+//   - run：按 session_id 取目标会话，仅当与当前会话同创建者/同团队（或即本会话）
+//     时渲染标题/状态/终报摘要，否则占位。
 //
 // 全程只读 + fail-open：任何检索失败=占位文案，永不阻断编排。
 package mention
@@ -18,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	ekiterrors "github.com/oekit/pkg/errors"
@@ -25,28 +30,32 @@ import (
 	rag "github.com/oagentkit/rag"
 	akskill "github.com/oagentkit/skillkit/skill"
 	"github.com/oagentkit/textx/textutil"
+	"github.com/oekit/gormx/tenant"
 	"gorm.io/gorm"
 
+	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
 // MentionRef 一个已解析的引用标记（Type 闭集见 MentionTypes）。
 type MentionRef struct {
-	Type string // skill | knowledge | file
+	Type string // skill | knowledge | file | requirement | run
 	Name string // 标记名段（非空；前后空白已裁）
 }
 
 // MentionTypes 标记类型词表（闭集）。新增类型=扩表+Resolve 适配+本注释同步。
 // 专家不在词表：@专家=运行中钉扎快捷面（既有语义），不走消息标记（spec 0.3.5A）。
 var MentionTypes = map[string]bool{
-	"skill":     true,
-	"knowledge": true,
-	"file":      true,
+	"skill":       true,
+	"knowledge":   true,
+	"file":        true,
+	"requirement": true,
+	"run":         true,
 }
 
 // mentionRe [@type:name] 形态：type 限词表成员（解析即校验）；name 段禁定界符
 // [ ] 与换行。
-var mentionRe = regexp.MustCompile(`\[@(skill|knowledge|file):([^\[\]\r\n]+)\]`)
+var mentionRe = regexp.MustCompile(`\[@(skill|knowledge|file|requirement|run):([^\[\]\r\n]+)\]`)
 
 // ParseMentions 解析输入中的全部引用标记（出现序；去重由 RenderBlock 负责）。
 // fail-open：未知 type/空名段不产出，原文透传——标记是只读增强面。
@@ -75,7 +84,7 @@ const InjectMaxBytes = 48 * 1024
 // KnowledgeTopK 知识检索每次注入的片段数。
 const KnowledgeTopK = 2
 
-// Svc 宿主 MentionResolver 实现（组合根装配：三检索面各自可 nil=nil 类型降级占位）。
+// Svc 宿主 MentionResolver 实现（组合根装配：各检索面可 nil=类型降级占位）。
 type Svc struct {
 	db            *gorm.DB
 	skills        *akskill.Library
@@ -97,6 +106,10 @@ func (s *Svc) Resolve(ctx context.Context, sessionID string, ref MentionRef) (st
 		return s.resolveKnowledge(ctx, ref.Name), nil
 	case "file":
 		return s.resolveFile(ctx, sessionID, ref.Name)
+	case "requirement":
+		return s.resolveRequirement(ctx, sessionID, ref.Name), nil
+	case "run":
+		return s.resolveRun(ctx, sessionID, ref.Name), nil
 	default:
 		return "", nil
 	}
@@ -193,4 +206,111 @@ func (s *Svc) resolveFile(ctx context.Context, sessionID, fileID string) (string
 		body = cut + "\n…（已截断，完整文件可通过平台下载）"
 	}
 	return fmt.Sprintf("附件 %s 全文：\n%s", row.Filename, body), nil
+}
+
+// currentSessionForMention 取当前会话（仅用于 requirement/run 可见性判定）；
+// tenant:iso 跨表判定按 Creator/TeamID 显式收口（读面 WithoutScope 后用规则过滤，
+// 不泄露他团队资源存在性）；会话缺失时不放行。
+func (s *Svc) currentSessionForMention(ctx context.Context, sessionID string) *model.Session {
+	if s.db == nil || sessionID == "" {
+		return nil
+	}
+	sess, err := repo.GetSession(tenant.WithoutScope(ctx), s.db, sessionID)
+	if err != nil {
+		return nil
+	}
+	return sess
+}
+
+// canSeeRequirement 需求可见性：同创建者或同团队（与需求域 ShapeOwnerOrTeam 同口径）。
+func canSeeRequirement(cur *model.Session, req *model.Requirement) bool {
+	if cur == nil || req == nil {
+		return false
+	}
+	if cur.Creator != "" && req.Creator != "" && cur.Creator == req.Creator {
+		return true
+	}
+	return cur.TeamID != "" && req.TeamID == cur.TeamID
+}
+
+// canSeeRun 运行可见性：本会话 / 同创建者 / 同团队。
+func canSeeRun(cur, target *model.Session) bool {
+	if cur == nil || target == nil {
+		return false
+	}
+	if target.SessionID == cur.SessionID {
+		return true
+	}
+	if cur.Creator != "" && target.Creator != "" && cur.Creator == target.Creator {
+		return true
+	}
+	return cur.TeamID != "" && target.TeamID == cur.TeamID
+}
+
+// resolveRequirement 需求引用摘要（LoopForge @需求 对齐）：编号 → 标题/状态/优先级/
+// 负责人/绑定工作流/关联会话；不可见一律占位（不泄露存在性）。
+func (s *Svc) resolveRequirement(ctx context.Context, sessionID, name string) string {
+	if s.db == nil {
+		return fmt.Sprintf("（需求 %s：需求面未装配）", name)
+	}
+	raw := strings.TrimPrefix(strings.TrimSpace(name), "#")
+	id, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil {
+		return fmt.Sprintf("（需求 %s：编号无效）", raw)
+	}
+	cur := s.currentSessionForMention(ctx, sessionID)
+	req, err := repo.GetRequirement(tenant.WithoutScope(ctx), s.db, id)
+	if err != nil || !canSeeRequirement(cur, req) {
+		return fmt.Sprintf("（需求 %s：未找到或不可见）", raw)
+	}
+	parts := []string{
+		fmt.Sprintf("需求 #%d「%s」", req.ID, req.Title),
+		"状态 " + req.Status,
+		"优先级 " + req.Priority,
+	}
+	if req.Owner != "" {
+		parts = append(parts, "负责人 "+req.Owner)
+	}
+	if req.ChainSlug != "" {
+		parts = append(parts, "绑定工作流 "+req.ChainSlug)
+	}
+	if ids, err := repo.LinkedSessionIDs(ctx, s.db, fmt.Sprintf("%d", req.ID)); err == nil && len(ids) > 0 {
+		parts = append(parts, fmt.Sprintf("关联会话 %d 个（最近 %s）", len(ids), ids[0]))
+	}
+	return strings.Join(parts, " · ")
+}
+
+// resolveRun 运行引用摘要（LoopForge @运行 对齐）：标题/状态/目标/终报摘要（≤600 rune）；
+// 不可见一律占位（不泄露他会话内容）。
+func (s *Svc) resolveRun(ctx context.Context, sessionID, name string) string {
+	if s.db == nil {
+		return fmt.Sprintf("（运行 %s：会话面未装配）", name)
+	}
+	cur := s.currentSessionForMention(ctx, sessionID)
+	target, err := repo.GetSession(tenant.WithoutScope(ctx), s.db, name)
+	if err != nil || !canSeeRun(cur, target) {
+		return fmt.Sprintf("（运行 %s：未找到或不可见）", name)
+	}
+	title := target.Title
+	if title == "" {
+		title = target.CaseID
+	}
+	parts := []string{
+		fmt.Sprintf("运行 %s「%s」", target.SessionID, title),
+		"状态 " + target.Status,
+	}
+	if target.Host != "" {
+		parts = append(parts, "主机 "+target.Host)
+	}
+	if target.Cluster != "" {
+		parts = append(parts, "集群 "+target.Cluster)
+	}
+	if report := strings.TrimSpace(target.FinalReport); report != "" {
+		excerpt, truncated := textutil.TruncRunes(report, 600)
+		if truncated {
+			excerpt += "…"
+		}
+		parts = append(parts, "终报摘要：\n"+excerpt)
+	}
+	return strings.Join(parts, " · ")
 }

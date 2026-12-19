@@ -2,6 +2,7 @@ package mention
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,7 +22,7 @@ func fixture(t *testing.T) (*Svc, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Attachment{}); err != nil {
+	if err := db.AutoMigrate(&model.Attachment{}, &model.Requirement{}, &model.Session{}); err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
@@ -143,5 +144,56 @@ func TestRenderBlockFileTruncated(t *testing.T) {
 	}
 	if strings.Contains(got, "SENTINEL_BEYOND_BUDGET") {
 		t.Fatalf("bytes beyond budget must not leak into the block")
+	}
+}
+
+// TestRenderBlockRequirementAndRun @需求/@运行（LoopForge @引用对齐）：同创建者/同团队可见，
+// 他团队一律占位不泄露内容；无效编号/缺失当前会话 fail-closed。
+func TestRenderBlockRequirementAndRun(t *testing.T) {
+	svc, _ := fixture(t)
+	ctx := context.Background()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(svc.db.Create(&model.Session{SessionID: "s1", CaseID: "c1", Creator: "alice", TeamID: "t1", Title: "当前会话", Status: model.SessionRunning}).Error)
+	must(svc.db.Create(&model.Session{SessionID: "s2", CaseID: "c2", Creator: "bob", TeamID: "t1", Title: "磁盘满排查", Status: model.SessionSucceeded, Host: "web-01", FinalReport: "## 结论\n磁盘已满，建议清理日志。"}).Error)
+	must(svc.db.Create(&model.Session{SessionID: "s3", CaseID: "c3", Creator: "carol", TeamID: "t2", Title: "外部会话", Status: model.SessionSucceeded, FinalReport: "机密终报"}).Error)
+	reqTeam := &model.Requirement{Title: "支付网关升级", Status: model.ReqStatusInProgress, Priority: model.ReqPriorityHigh, Owner: "bob", Creator: "bob", TeamID: "t1", ChainSlug: "disk-full"}
+	reqPrivate := &model.Requirement{Title: "外部需求", Status: model.ReqStatusOpen, Priority: model.ReqPriorityLow, Creator: "carol", TeamID: "t2"}
+	must(svc.db.Create(reqTeam).Error)
+	must(svc.db.Create(reqPrivate).Error)
+	must(svc.db.Model(&model.Session{}).Where("session_id = ?", "s2").Update("requirement_id", fmt.Sprintf("%d", reqTeam.ID)).Error)
+
+	got := svc.RenderBlock(ctx, "s1", fmt.Sprintf("参考 [@requirement:%d] 与 [@run:s2]", reqTeam.ID))
+	for _, want := range []string{"支付网关升级", "负责人 bob", "绑定工作流 disk-full", "关联会话 1 个", "磁盘满排查", "主机 web-01", "终报摘要", "磁盘已满"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("want %q in block, got %q", want, got)
+		}
+	}
+
+	got = svc.RenderBlock(ctx, "s1", fmt.Sprintf("[@requirement:%d] [@run:s3]", reqPrivate.ID))
+	if strings.Contains(got, "外部需求") || strings.Contains(got, "外部会话") || strings.Contains(got, "机密终报") {
+		t.Fatalf("foreign resources leaked: %q", got)
+	}
+	if strings.Count(got, "未找到或不可见") != 2 {
+		t.Fatalf("foreign placeholders expected twice, got %q", got)
+	}
+
+	if got := svc.RenderBlock(ctx, "s1", "[@requirement:abc]"); !strings.Contains(got, "编号无效") {
+		t.Fatalf("invalid number placeholder expected, got %q", got)
+	}
+	if got := svc.RenderBlock(ctx, "missing-session", fmt.Sprintf("[@requirement:%d]", reqTeam.ID)); strings.Contains(got, "支付网关升级") {
+		t.Fatalf("missing current session must fail closed: %q", got)
+	}
+}
+
+// TestParseMentionsRequirementRun 新类型解析：requirement / run 进词表，保序不串位。
+func TestParseMentionsRequirementRun(t *testing.T) {
+	refs := ParseMentions("看 [@requirement:7] 和 [@run:sess-1225-abcd]")
+	if len(refs) != 2 || refs[0] != (MentionRef{Type: "requirement", Name: "7"}) || refs[1] != (MentionRef{Type: "run", Name: "sess-1225-abcd"}) {
+		t.Fatalf("requirement/run parse failed: %+v", refs)
 	}
 }

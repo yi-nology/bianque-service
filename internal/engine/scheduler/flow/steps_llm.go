@@ -16,9 +16,9 @@ import (
 	"github.com/oagentkit/agent/agentrun"
 	"github.com/oagentkit/textx/spill"
 	"github.com/oagentkit/textx/textutil"
+	"github.com/oagentkit/tools/ptc"
 	"github.com/yi-nology/goagent-kernel/eventbus"
 	"github.com/yi-nology/goagent-kernel/protocol"
-	"github.com/yi-nology/goagent-kernel/ptc"
 )
 
 // LLM 环节执行体（steps.go RunAgentStep 的 KindLLM 分支拆出，2026-10-02）：真流式增量

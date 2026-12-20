@@ -960,7 +960,27 @@ rules:
       - text: "git.enjoye.top/enjoydream/bianque/internal/enginex" # 边界反例：engine 后接 x 不是 / 也不是末尾 ⇒ 不得命中
         want: miss
 
-# ── 全局阈值（结构债判据；两条独立线，合并会互相掩盖）──
+  # PTC 未受管逃逸口治理（2026-12-20，kernel v0.101.0 / kernel#745 接管）：
+  # 原内核规则 harness-ptc-unknown-escape 随 ptc 上抛 oagentkit/tools 拆除（判定面归零），
+  # 但逃逸口（ptc.Provider.AllowUnmanaged，oagentkit/tools v0.21.0 provider.go:42）仍在——
+  # 「逃逸口必须显式、让这个选择可见」的治理意图不能随内核规则拆除而失管。
+  # 故宿主侧用本地规则接管：forbid_regex 判 AllowUnmanaged: 出现，逃逸口的唯一声明点
+  # （ptc_escape.go）用 exceptions 精确豁免（rule+path+line 三元组，改了代码门禁变红）。
+  - id: host-ptc-unmanaged-escape
+    desc: PTC 未受管逃逸口只许在 ptc_escape.go 单点声明（宿主侧接管原内核规则治理意图）
+    scope: [internal/engine/tools]
+    include: ["ptc_escape.go"]
+    ignore_test: true
+    forbid_regex: "AllowUnmanaged:"
+    examples:
+      - text: "AllowUnmanaged: runner.PTCAudited(ctx)"
+        want: hit
+      - text: "Stages: opts.Stages" # 逃逸口字面量之外的其他字段：不得命中
+        want: miss
+      - text: "// AllowUnmanaged 注释里提到逃逸口名字" # 注释行不算：治理的是字面量出现，不是言语提及
+        want: miss
+
+# ── 全局阈值（结构债报告口径；enforce=false，超限只报告不阻断）──
 thresholds:
   max_file_lines: 1200
   # 单类型方法数上限（god object 判据）。
@@ -992,18 +1012,19 @@ thresholds:
   enforce: false
 
 exceptions:
-  # PTC 未受管逃逸口（内核规则 harness-ptc-unmanaged-escape）：本仓显式声明
-  # 「程序内的绑定调用由工具层操作审计门逐笔判定」，故**不开**第二套 invoke.Stage
-  # 判定环——叠上去就是同一个问题问两次（审计记两笔、审批问两次）。
-  # 依据与取舍见 internal/engine/tools/ptc_escape.go 的文件头与 AGENTS.md；逃逸口的开关跟
-  # 审计门在场与否走（审计门缺席 ⇒ 内核按「有绑定无判定环」拒绝执行，fail-closed）。
+  # PTC 未受管逃逸口豁免（2026-12-20 重锚）：原指内核规则 harness-ptc-unmanaged-escape
+  # （随 ptc 上抛 oagentkit/tools，kernel#745 拆除；例外指向幽灵规则 ⇒ policy_self_check 红）。
+  # 改指本地规则 host-ptc-unmanaged-escape（见 rules 段同名条目）；治理意图不变——「程序内的绑定调用由工具层
+  # 操作审计门逐笔判定」，不开第二套 invoke.Stage 判定环。
+  # 依据与取舍见 ptc_escape.go 文件头与 AGENTS.md；逃逸口开关跟审计门在场与否走
+  # （审计门缺席 ⇒ 按「有绑定无判定环」拒绝执行，fail-closed）。
   #
-  # ⚠️ path+line 是**精确三元组**（内核按 rule+path+line 匹配，不做前缀模糊豁免）：
-  # 改了 internal/engine/tools/ptc_escape.go 的这一行 ⇒ 本条失配 ⇒ 门禁变红。
+  # ⚠️ path+line 是**精确三元组**（按 rule+path+line 匹配，不做前缀模糊豁免）：
+  # 改了 ptc_escape.go 的这一行 ⇒ 本条失配 ⇒ 门禁变红。
   # 这是有意的——豁免必须跟着代码一起改，不能悄悄失管。
-  - rule: harness-ptc-unmanaged-escape
+  - rule: host-ptc-unmanaged-escape
     path: internal/engine/tools/ptc_escape.go
-    line: 42
+    line: 47
     violation: "生产代码显式选择了未受管执行（ptc.Provider 的 AllowUnmanaged 字段）"
     reason: "本仓 PTC 的绑定调用逐笔过工具层操作审计门（绑定表快照取自已装饰的工具表，见 runner 的 ptcTableFrom(tools) 与 tools_plane.go 的 wrapMCPTool）；不开第二套 invoke.Stage 判定环——叠上去是重复审批。逃逸口的值取自 ctx 标记：审计门缺席时不开，内核按「有绑定无判定环」拒绝执行（fail-closed）。"
     until: "2027-03"

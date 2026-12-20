@@ -59,10 +59,10 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/packknowledge"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
 	"github.com/oagentkit/toolgate/policy"
+	"github.com/oagentkit/tools/ptc"
 	ekiterrors "github.com/oekit/pkg/errors"
 	"github.com/oekit/pkg/pii"
 	"github.com/yi-nology/goagent-kernel/eventbus"
-	"github.com/yi-nology/goagent-kernel/ptc"
 	"github.com/yi-nology/goagent-runtime/trace"
 	"gorm.io/gorm"
 

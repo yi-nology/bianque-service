@@ -24,8 +24,8 @@ import (
 
 	ekiterrors "github.com/oekit/pkg/errors"
 
+	"github.com/oagentkit/guardx/backend"
 	gxsandbox "github.com/oagentkit/guardx/sandbox"
-	"github.com/yi-nology/goagent-kernel/backend"
 	"github.com/yi-nology/goagent-runtime/containerbackend"
 )
 

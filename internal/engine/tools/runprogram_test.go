@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/oagentkit/toolname"
-	"github.com/yi-nology/goagent-kernel/ptc"
+	"github.com/oagentkit/tools/ptc"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 )

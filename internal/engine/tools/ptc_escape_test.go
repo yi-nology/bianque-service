@@ -12,15 +12,17 @@
 //   - 标记缺席 ⇒ 内核 fail-closed 拒绝（ErrorKind=unmanaged），且**一次绑定都没调**。
 //
 // 只有「放行」那条的话，一个「永远开逃逸口」的实现照样全过——而那正是
-// 「逃逸口退化成默认路径」的形态（内核的 harness-ptc-unmanaged-escape 规则盯的
-// 也是这个：逃逸口若能随手开，它就从「显式声明」退化成「默认路径」）。
+// 「逃逸口退化成默认路径」的形态（原内核规则 harness-ptc-unmanaged-escape 盯的
+// 也是这个：逃逸口若能随手开，它就从「显式声明」退化成「默认路径」；该规则
+// 随 ptc 上抛 oagentkit/tools 拆除后，宿主 policy 本地规则 host-ptc-unmanaged-
+// escape 接管同一治理意图）。
 package tools
 
 import (
 	"context"
 	"testing"
 
-	"github.com/yi-nology/goagent-kernel/ptc"
+	"github.com/oagentkit/tools/ptc"
 )
 
 // TestPTCEscapeHatchOpensOnlyWhenAudited 逃逸口**只在审计门在场时**开。

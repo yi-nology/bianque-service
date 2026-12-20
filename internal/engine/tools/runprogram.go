@@ -34,7 +34,7 @@ import (
 	"github.com/cloudwego/eino/components/tool/utils"
 
 	"github.com/oagentkit/guardx/sandbox"
-	"github.com/yi-nology/goagent-kernel/ptc"
+	"github.com/oagentkit/tools/ptc"
 )
 
 // runProgramMinLevel run_program 的执行档位下限。

@@ -37,10 +37,10 @@ require (
 	github.com/oekit/bootstrap v0.9.2
 	github.com/oekit/bootstrap/nacos v0.3.28
 	github.com/oekit/concurrency v0.52.0
-	github.com/oekit/gormx v0.18.0
+	github.com/oekit/gormx v0.19.0
 	github.com/oekit/hertz v0.19.3
 	github.com/oekit/logx v0.16.0
-	github.com/oekit/metrics v0.4.4
+	github.com/oekit/metrics v0.5.0
 	github.com/oekit/middleware v0.31.0
 	github.com/oekit/network v0.16.0
 	github.com/oekit/pkg v0.85.0
@@ -162,7 +162,7 @@ require (
 	github.com/hertz-contrib/sessions v1.0.3 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
-	github.com/jackc/puddle/v2 v2.2.3 // indirect
+	github.com/jackc/puddle/v2 v2.2.4 // indirect
 	github.com/jellydator/ttlcache/v2 v2.11.1 // indirect
 	github.com/jinzhu/inflection v1.0.0 // indirect
 	github.com/jinzhu/now v1.1.5 // indirect
@@ -185,7 +185,7 @@ require (
 	github.com/nacos-group/nacos-sdk-go/v2 v2.3.6 // indirect
 	github.com/nats-io/nkeys v0.4.17 // indirect
 	github.com/nats-io/nuid v1.0.1 // indirect
-	github.com/ncruces/go-strftime v1.1.0 // indirect
+	github.com/ncruces/go-strftime v1.2.2 // indirect
 	github.com/nikolalohinski/gonja v1.5.3 // indirect
 	github.com/oagentkit/obs v0.12.0 // indirect
 	github.com/oekit/core v0.23.1 // indirect
@@ -262,9 +262,10 @@ require (
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1 // indirect
 	gopkg.in/yaml.v2 v2.4.0 // indirect
 	gorm.io/driver/mysql v1.6.0 // indirect
-	modernc.org/libc v1.81.0 // indirect
+	gorm.io/plugin/dbresolver v1.6.2 // indirect
+	modernc.org/libc v1.83.3 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
-	modernc.org/memory v1.12.1 // indirect
+	modernc.org/memory v1.13.2 // indirect
 	modernc.org/sqlite v1.64.0 // indirect
 	mvdan.cc/sh/v3 v3.14.1 // indirect
 )

@@ -33,7 +33,10 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-REMOTE="${BQ_DEPLOY_REMOTE:-k3s43}"
+# 路由缺省订正（2026-12-20 实弹）：k3s43（经 215 跳板 ProxyJump）banner 交换超时断；
+# k3s43-work（bridge-work 100.64.0.6 直跳）实测通。缺省走活路，215 恢复后可随时
+# 用 BQ_DEPLOY_REMOTE=k3s43 切回。
+REMOTE="${BQ_DEPLOY_REMOTE:-k3s43-work}"
 NS="${BQ_DEPLOY_NS:-bianque}"
 REL="${BQ_DEPLOY_REL:-bianque}"
 CHART="${BQ_DEPLOY_CHART:-/root/bq-chart}"

@@ -22,6 +22,7 @@ import (
 	"fmt"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/oekit/gormx/tenant"
 	"github.com/yi-nology/gopkg/credstage"
 )
 
@@ -51,13 +52,22 @@ func NewStager(reg *Registry, store *Store, root, instanceID string) (*Stager, e
 }
 
 // Stage 为一个 MCP server 物化凭证（解析 refs → via 递归 → 原子落盘 + env → 剪陈旧）。
+//
+// tenant.WithoutScope（2026-12-21 43 实弹根因）：批733 收编 gormx/tenant 强制谓词后，
+// bq_credential 受 `creator = tenant.FromContext(ctx)` 约束；后台 staging 的裸 ctx 被
+// 归一为 Default("default") ⇒ creator='default' 把 admin/其他创建者建的行全部滤掉
+// （boot 的 credentials_staged 事件 staged:null、env_keys 空；zentao-mini 的
+// get_products 报 unsupported protocol scheme ""）。凭证 staging 是治理面——可见性
+// 主判据是 scope 三档（tenantpolicy ShapeCredentialScope），不是 creator 谓词，故显式
+// 逃生。Store 直读仍受谓词约束（API 层治理面自带 WithoutScope）。
 func (st *Stager) Stage(ctx context.Context, server string, refs []string) (*Staged, error) {
-	return st.inner.Stage(ctx, server, refs)
+	return st.inner.Stage(tenant.WithoutScope(ctx), server, refs)
 }
 
-// RestageBindings 重物化全部已绑定 server（凭证变更即时生效通道）。
+// RestageBindings 重物化全部已绑定 server（凭证变更即时生效通道；同 Stage 的
+// WithoutScope 口径——内部复用 Stage 的 wrapped ctx 由 inner 再调 Stage 时重新包）。
 func (st *Stager) RestageBindings(ctx context.Context) (map[string][]string, map[string]*Staged, map[string]error) {
-	return st.inner.RestageBindings(ctx)
+	return st.inner.RestageBindings(tenant.WithoutScope(ctx))
 }
 
 // StagedServers 反查：哪些运行中 server 装载了该实例（空集非 nil）。

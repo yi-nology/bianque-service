@@ -107,3 +107,42 @@ func TestParseAndValidateNormalizesAndStripsEngineFields(t *testing.T) {
 		t.Fatalf("evidence 归一失败: %+v", rep.Evidence)
 	}
 }
+
+// impact 写成对象（模型把顶层 impact_scopes 嵌进 impact）——2026-12-21 43 实弹
+// 逐字形态：整份报告解码失败 ErrNotReport，协议重试仍同形。归一后须可直解且
+// impact_scopes 落回顶层。
+func TestNormalizeLLMReportShapesImpactObjectFlatten(t *testing.T) {
+	raw := `{"agent_name":"禅道项目数据分析专家","domain":"zentao","symptom":"查 bug 总数",` +
+		`"conclusion":"产品 1029 活跃 Bug 总数 = 18","evidence":[{"tool":"get_bugs","snippet":"data.total=18","interpretation":"全量计数"}],` +
+		`"impact":{"impact_scopes":["产品 1029（活跃 Bug 18 只，样本含 severity=2 的 Bug 832411）"]},` +
+		`"recommendation":{"action":"none","requires_approval":false,"steps":[]},"request_type":"diagnosis",` +
+		`"risk":"low","needs_followup":["如需分布可再发 get_bugs pageSize=100"],"confidence":"high",` +
+		`"summary":"产品 1029 活跃 Bug 总数：18","scope":"in","executed_steps":["get_bugs"]}`
+	rep, err := protocol.ParseReport(normalizeLLMReportShapes(raw))
+	if err != nil {
+		t.Fatalf("impact 对象形态应归一后可解析: %v", err)
+	}
+	if len(rep.ImpactScopes) != 1 || !strings.Contains(rep.ImpactScopes[0], "产品 1029") {
+		t.Fatalf("impact_scopes 应提回顶层: %+v", rep.ImpactScopes)
+	}
+	if rep.Impact != "" {
+		t.Fatalf("impact 对象无文本字段应删字段（未声明），得 %q", rep.Impact)
+	}
+	if _, verr := rep.Validate(); verr != nil {
+		t.Fatalf("归一后应通过 Validate: %v", verr)
+	}
+
+	// impact 对象带文本字段 → 还原为字符串；顶层已有 impact_scopes 时不覆盖。
+	raw2 := `{"agent_name":"x","conclusion":"结论","confidence":"medium",` +
+		`"impact":{"summary":"仅影响查询交付","impact_scopes":["a"]},"impact_scopes":["已有的"]}`
+	rep2, err := protocol.ParseReport(normalizeLLMReportShapes(raw2))
+	if err != nil {
+		t.Fatalf("impact 对象带文本字段应归一后可解析: %v", err)
+	}
+	if rep2.Impact != "仅影响查询交付" {
+		t.Fatalf("impact 文本字段应还原: %q", rep2.Impact)
+	}
+	if len(rep2.ImpactScopes) != 1 || rep2.ImpactScopes[0] != "已有的" {
+		t.Fatalf("顶层已有 impact_scopes 不应被对象内值覆盖: %+v", rep2.ImpactScopes)
+	}
+}

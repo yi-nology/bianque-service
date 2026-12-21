@@ -11,11 +11,15 @@ package runner
 //  2. 首跑/重试两份完整报告被首尾拼接（2 对象 1 例）——顶层多值，直解失败；ExtractObject
 //     只取第一个对象且其 evidence 同样是字符串数组 ⇒ ErrNotReport；
 //  3. decision:"none"（1 例）——解析成功但 Validate 判词表外 critical，重试被守卫拦下。
+//  4. impact 写成对象（2026-12-21 43 实弹：{"impact":{"impact_scopes":[...]}}）——
+//     Impact 是顶层 string 字段、impact_scopes 是顶层数组，嵌层形态整份解码失败
+//     ErrNotReport（协议重试模型仍同形 → step failed）。
 //
 // 归一**只收敛形态、不放过非法值**：evidence 字符串转对象（tool=evidence，snippet 原样
 // 保留全文，含数据点由内核 warn 通道照常审计）；多对象取最后一个「像报告」的对象
 // （实弹形态是修订稿在后）；decision 仅 none/null/无 这类「无决策」同义写法删字段
-// （协议里「未声明」是合法态）。词表外其它取值仍原样交 Validate 拒收。
+// （协议里「未声明」是合法态）；impact 对象抽出 impact_scopes 提顶层、文本字段还原
+// 为字符串或删字段（optional）。词表外其它取值仍原样交 Validate 拒收。
 
 import (
 	"encoding/json"
@@ -83,6 +87,41 @@ func normalizeLLMReportShapes(out string) string {
 		if err := json.Unmarshal(raw, &dv); err == nil && dv != "" &&
 			!protocol.IsDecisionValid(dv) && isNoneLikeDecision(dv) {
 			delete(m, "decision")
+			changed = true
+		}
+	}
+
+	// 3) impact 写成对象（2026-12-21 43 实弹：报告把顶层 impact_scopes 嵌进
+	// impact={"impact_scopes":[...]}，Impact 是 string 字段 ⇒ 整份报告解码失败
+	// ErrNotReport，协议重试模型仍写同形 → step failed）。抽出 impact_scopes 提到
+	// 顶层（仅当顶层未声明），impact 取对象内文本字段，否则删字段（optional，空=未声明）。
+	if raw, ok := m["impact"]; ok {
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &obj); err == nil && obj != nil {
+			if scopesRaw, has := obj["impact_scopes"]; has {
+				if _, topHas := m["impact_scopes"]; !topHas {
+					m["impact_scopes"] = scopesRaw
+				}
+				delete(obj, "impact_scopes")
+			}
+			text := ""
+			for _, k := range []string{"text", "summary", "description", "impact"} {
+				if r, has := obj[k]; has {
+					if err := json.Unmarshal(r, &text); err == nil && strings.TrimSpace(text) != "" {
+						break
+					}
+					text = ""
+				}
+			}
+			if strings.TrimSpace(text) != "" {
+				if b, merr := json.Marshal(text); merr == nil {
+					m["impact"] = b
+				} else {
+					delete(m, "impact")
+				}
+			} else {
+				delete(m, "impact")
+			}
 			changed = true
 		}
 	}

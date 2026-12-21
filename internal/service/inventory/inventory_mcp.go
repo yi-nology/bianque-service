@@ -122,6 +122,12 @@ func (s *InventorySvc) ProbeMCPServer(ctx context.Context, server string) (McpPr
 // 单 server 失败只记 Warn 不阻塞（预热是尽力而为，面还是惰性兜底）。4 并发封顶，
 // 整体 45s 封顶——预热不挡启动。
 func (s *InventorySvc) WarmupMCPServers(ctx context.Context) {
+	// 完成信号（先立先 close：probeFn nil 的极简形态也要放行 WaitWarmup 等待者）。
+	done := make(chan struct{})
+	s.warmupMu.Lock()
+	s.warmupDone = done
+	s.warmupMu.Unlock()
+	defer close(done)
 	if s.probeFn == nil {
 		return
 	}
@@ -148,6 +154,22 @@ func (s *InventorySvc) WarmupMCPServers(ctx context.Context) {
 		return struct{}{}, nil
 	})
 	_ = slots
+}
+
+// WaitWarmup 等待最近一次 MCP 预热完成（或 ctx 截止）。dispatcher 启动前调用
+// （有界：context.WithTimeout 50s 由调用方给）：预热是尽力而为——等不到就照旧
+// 惰性兜底，不让启动被拖死。
+func (s *InventorySvc) WaitWarmup(ctx context.Context) {
+	s.warmupMu.Lock()
+	ch := s.warmupDone
+	s.warmupMu.Unlock()
+	if ch == nil {
+		return // 预热从未启动（无 probeFn 的极简装配）：无需等待
+	}
+	select {
+	case <-ch:
+	case <-ctx.Done():
+	}
 }
 
 // PreseedMCPToolMetrics 启动期按血缘授予面预播种 MCP 工具指标 0 值序列（批次五十

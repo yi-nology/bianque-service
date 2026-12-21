@@ -43,6 +43,12 @@ type InventorySvc struct {
 	govApply func(ctx context.Context) error
 	// credTypeOK 凭证类型存在性（批次一百八十七；main 注入 credReg.Get 投影，可 nil=全放行）
 	credTypeOK func(typ string) bool
+	// warmupMu / warmupDone 预热完成信号（2026-12-21）：WarmupMCPServers 每次调用重建
+	// channel 并在完成时 close；dispatcher 启动前 WaitWarmup 有界等待最近一次完成——
+	// 重启后首场会话不因 MCP 惰性建连未完成而拿到残缺工具面
+	//（实弹 2026-12-21：pod 启动 46s 即开链 → n1 报 9 项「工具未注册」；2026-11-26 同病）。
+	warmupMu   sync.Mutex
+	warmupDone chan struct{}
 }
 
 // NewInventorySvc 构造。

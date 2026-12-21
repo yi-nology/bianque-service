@@ -63,6 +63,7 @@ type bgDeps struct {
 	credSvc      *service.CredentialSvc // OAuth2 到期续期 sweep（批次一百九十七 R8；nil=跳过）
 	audit        *service.AuditSvc      // 管理操作审计外发/清扫（批次二百六十六；nil=audit 面关闭跳过）
 	effects      *effects.Queue         // 统一副作用队列（批次五百二十八；nil=未装配跳过）
+	inventory    *service.InventorySvc  // MCP 预热等待闸（2026-12-21：dispatcher 启动前有界等预热）
 }
 
 // controlPlaneGate 构造控制面 leader 门。
@@ -90,7 +91,17 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	// 详见 docs/CONTROL_PLANE_LEADER.md（含逐项分类与台账订正）。
 	cpGate := d.controlPlaneGate()
 	// scope:replica — 自带 leader 判定（isLeader 注入 Dispatcher，本循环是每副本各起一个分派器）
-	app.GoBackground("dispatcher", func(context.Context) { d.dispatcher.Loop(d.obsCtx) })
+	app.GoBackground("dispatcher", func(ctx context.Context) {
+		// 预热等待闸（2026-12-21 实弹）：pod 启动 46s 后发起的链会话在 n1 报 9 项
+		// 「工具未注册」——MCP 池惰性建连未预热完就来会话了。有界等预热完成（≤50s；
+		// 预热自身 45s 封顶）再起认领循环，重启后的首场会话工具面完整。
+		if d.inventory != nil {
+			wctx, cancel := context.WithTimeout(ctx, 50*time.Second)
+			d.inventory.WaitWarmup(wctx)
+			cancel()
+		}
+		d.dispatcher.Loop(d.obsCtx)
+	})
 	// 自动化：定时任务消费（re-arm 后阻塞）+ 到期扫描兜底（补住预约丢失的一切窗口）。
 	// 两者多副本可并存：run (automation_id, fire_ts) 唯一约束裁定唯一 winner（spec §4.4）。
 	// scope:replica — 天然多副本安全：唯一约束 (automation_id, fire_ts) 裁定唯一 winner

@@ -2435,6 +2435,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		reqSvc:   reqSvc,
 		kbRescan: kbRescanFn, kbIndexFiles: kbIndexFilesFn, nc: nc, accessLog: accessLogger, obsCtx: obsCtx,
 		memory: memorySvc, titleSvc: titleSvc, evalSvc: evalsSvc, credSvc: credSvc, audit: auditSvc,
+		inventory: inventory,
 	}).startAll(app)
 
 	log.Infof("bianque ready: version=%s mode=%s storage=%s agents=%d addr=%s:%d mock=%v",

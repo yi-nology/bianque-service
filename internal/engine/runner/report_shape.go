@@ -91,13 +91,18 @@ func normalizeLLMReportShapes(out string) string {
 		}
 	}
 
-	// 3) impact 写成对象（2026-12-21 43 实弹：报告把顶层 impact_scopes 嵌进
-	// impact={"impact_scopes":[...]}，Impact 是 string 字段 ⇒ 整份报告解码失败
-	// ErrNotReport，协议重试模型仍写同形 → step failed）。抽出 impact_scopes 提到
-	// 顶层（仅当顶层未声明），impact 取对象内文本字段，否则删字段（optional，空=未声明）。
+	// 3) impact 写成对象/数组（2026-12-21 43 实弹两形态：
+	//   a. 报告把顶层 impact_scopes 嵌进 impact={"impact_scopes":[...]}；
+	//   b. cec-ds-flash 写 "impact":[]（空数组）或字符串数组。
+	// Impact 是 string 字段 ⇒ 整份报告解码失败 ErrNotReport，协议重试模型仍写同形。
+	// 对象：抽出 impact_scopes 提到顶层（仅当顶层未声明），impact 取对象内文本字段，
+	// 否则删字段；数组：空数组删字段（未声明），字符串数组 join 成字符串。
+	// impact 是 optional 字段（空=未声明），形态收敛后信息不丢（scopes 归位）。
 	if raw, ok := m["impact"]; ok {
 		var obj map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &obj); err == nil && obj != nil {
+		var arr []json.RawMessage
+		switch {
+		case json.Unmarshal(raw, &obj) == nil && obj != nil:
 			if scopesRaw, has := obj["impact_scopes"]; has {
 				if _, topHas := m["impact_scopes"]; !topHas {
 					m["impact_scopes"] = scopesRaw
@@ -120,6 +125,32 @@ func normalizeLLMReportShapes(out string) string {
 					delete(m, "impact")
 				}
 			} else {
+				delete(m, "impact")
+			}
+			changed = true
+		case json.Unmarshal(raw, &arr) == nil:
+			parts := make([]string, 0, len(arr))
+			allStrings := true
+			for _, it := range arr {
+				var s string
+				if err := json.Unmarshal(it, &s); err != nil {
+					allStrings = false
+					break
+				}
+				if strings.TrimSpace(s) != "" {
+					parts = append(parts, strings.TrimSpace(s))
+				}
+			}
+			switch {
+			case len(parts) == 0:
+				delete(m, "impact")
+			case allStrings:
+				if b, merr := json.Marshal(strings.Join(parts, "；")); merr == nil {
+					m["impact"] = b
+				} else {
+					delete(m, "impact")
+				}
+			default:
 				delete(m, "impact")
 			}
 			changed = true

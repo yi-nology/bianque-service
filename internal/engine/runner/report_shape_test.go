@@ -146,3 +146,28 @@ func TestNormalizeLLMReportShapesImpactObjectFlatten(t *testing.T) {
 		t.Fatalf("顶层已有 impact_scopes 不应被对象内值覆盖: %+v", rep2.ImpactScopes)
 	}
 }
+
+// impact 写成数组（cec-ds-flash 实弹 "impact":[] 空数组 / 字符串数组）——同为
+// Impact string 字段解码失败的形态漂移；空数组删字段，字符串数组 join。
+func TestNormalizeLLMReportShapesImpactArrayFlatten(t *testing.T) {
+	raw := `{"agent_name":"x","conclusion":"结论","confidence":"high","impact":[]}`
+	rep, err := protocol.ParseReport(normalizeLLMReportShapes(raw))
+	if err != nil {
+		t.Fatalf("impact 空数组应归一后可解析: %v", err)
+	}
+	if rep.Impact != "" {
+		t.Fatalf("impact 空数组应删字段，得 %q", rep.Impact)
+	}
+	if _, verr := rep.Validate(); verr != nil {
+		t.Fatalf("归一后应通过 Validate: %v", verr)
+	}
+
+	raw2 := `{"agent_name":"x","conclusion":"结论","confidence":"high","impact":["仅影响查询交付","无系统变更"]}`
+	rep2, err := protocol.ParseReport(normalizeLLMReportShapes(raw2))
+	if err != nil {
+		t.Fatalf("impact 字符串数组应归一后可解析: %v", err)
+	}
+	if rep2.Impact != "仅影响查询交付；无系统变更" {
+		t.Fatalf("impact 数组应 join 成字符串，得 %q", rep2.Impact)
+	}
+}

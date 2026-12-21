@@ -60,6 +60,13 @@ func TestDefensePromptEnumVocabPinned(t *testing.T) {
 	if !strings.Contains(defensePrompt, "recommendation.steps 仅收可执行 shell 命令") {
 		t.Error("防线段缺 steps 执行契约（仅收可执行命令，说明性内容放 conclusion/needs_followup）")
 	}
+	// impact 形态漂移（2026-12-21 43 实弹 sess-1221-kxj85asa）：模型把顶层 impact_scopes
+	// 嵌进 impact={"impact_scopes":[...]} ⇒ Impact 是 string 字段，整份 ErrNotReport。
+	// 容错归一在 report_shape.go；源头提示词也必须声明两字段类型，降低同形复发。
+	if !strings.Contains(defensePrompt, "impact/rollback 是字符串字段") ||
+		!strings.Contains(defensePrompt, "impact_scopes 是顶层字符串数组") {
+		t.Error("防线段缺 impact/impact_scopes 类型声明（防嵌套对象漂移）")
+	}
 }
 
 // TestRetryFeedbackCarriesEnumVocab 重试回喂必须带词表合法值——只回喂「不在白名单」

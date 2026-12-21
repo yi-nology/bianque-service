@@ -301,6 +301,45 @@ func TestUncoveredSlugs(t *testing.T) {
 	}
 }
 
+// 2026-12-21 43 实弹 sess-1221-ffbve94j：judge 把 verdicts[].agent 写成
+// 「KylinInsight 分析专家（上游[1]）」⇒ 逐字比对全 miss，5 份全被引擎补记 dispute
+// （coverage_gap），实际被 adopt 的报告也打成存疑。归一匹配后覆盖/姿态/基线都应命中。
+func TestVerdictAgentDecorationTolerance(t *testing.T) {
+	valid := []protocol.Report{
+		rep("KylinInsight 分析专家", protocol.ConfidenceMedium, ""),
+		rep("KylinInsight 查询与证据专家", protocol.ConfidenceLow, ""),
+	}
+	verdicts := protocol.Verdicts{
+		{Agent: "KylinInsight 分析专家（上游[1]）", Stance: protocol.VerdictAdopt},
+		{Agent: "上游[2] KylinInsight 查询与证据专家", Stance: protocol.VerdictAdopt},
+	}
+	if got := UncoveredSlugs(valid, verdicts); len(got) != 0 {
+		t.Fatalf("带注记的 verdicts 不应判漏裁: %v", got)
+	}
+	judge := &protocol.Report{Verdicts: verdicts}
+	if got := StanceOn(judge, "KylinInsight 分析专家"); got != protocol.VerdictAdopt {
+		t.Fatalf("StanceOn 应命中带注记裁决: %q", got)
+	}
+	if got := AdoptMin(valid, verdicts); got != protocol.ConfidenceLow {
+		t.Fatalf("AdoptMin 应纳入带注记 adopt（取最低低置信）: %q", got)
+	}
+	// 精确匹配优先：原件与注记并存取原件。
+	mixed := protocol.Verdicts{
+		{Agent: "KylinInsight 分析专家", Stance: protocol.VerdictDispute},
+		{Agent: "KylinInsight 分析专家（上游[1]）", Stance: protocol.VerdictAdopt},
+	}
+	if got := StanceOn(&protocol.Report{Verdicts: mixed}, "KylinInsight 分析专家"); got != protocol.VerdictDispute {
+		t.Fatalf("精确匹配应优先于归一匹配: %q", got)
+	}
+	// 真漏裁不受影响。
+	if got := UncoveredSlugs(valid, protocol.Verdicts{{Agent: "KylinInsight 分析专家（上游[1]）", Stance: protocol.VerdictAdopt}}); len(got) != 1 || got[0] != "KylinInsight 查询与证据专家" {
+		t.Fatalf("真漏裁应仍检出: %v", got)
+	}
+	if got := verdictAgentKey(" 上游[3] 某专家（上游[3]/说明） "); got != "某专家" {
+		t.Fatalf("归一键应剥前缀与多层尾注: %q", got)
+	}
+}
+
 // 批次一百二十八：裁决选边候选判定——仅 dispute+唯一被采信带建议者可选；reject 不选边
 // （阻塞牙齿不被中和）；多份被采信=裁决不自洽，保守不选。
 func TestJudgeEndorsedSlug(t *testing.T) {

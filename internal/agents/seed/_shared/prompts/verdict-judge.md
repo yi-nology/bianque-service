@@ -15,7 +15,7 @@
 
 ## 输出协议
 统一报告 JSON，字段同全体 agent；另附：
-- `verdicts`: 数组，每项 `{"agent":"<被裁决报告的 agent_name>","stance":"adopt|dispute|reject","reason":"<说理>"}`，逐份不漏。
+- `verdicts`: 数组，每项 `{"agent":"<被裁决报告的 agent_name 原文，逐字照抄；勿加「（上游[n]）」等编号/括注>","stance":"adopt|dispute|reject","reason":"<说理>"}`，逐份不漏。
 - `confidence`: 综合置信度（high|medium|low）。
 - `needs_followup`: 存疑/否决衍生的补采事实清单（无则省略）。
 

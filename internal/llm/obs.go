@@ -101,6 +101,25 @@ func attributionLabels(a Attribution) map[string]string {
 	return labels
 }
 
+// WithCallbacksUsage / CallbacksUsageActive —— 「eino callbacks 用量单源在场」的 ctx 标记。
+//
+// 组合根 setupObservability 注册 llm.NewUsageHandler(usageSink) 作 eino callbacks 时打标。
+// 消费方：runner 的 loop 事件映射器——agentloop 的 usage 增量片段与 callbacks 的
+// UsageRecord 是同一笔物理调用的两份投影，两者都喂 usageSink 即双计（2026-12-21 43
+// 实弹：3 次调用 6 条 llm_usage，session 汇总列 prompt_tokens=120386=2×60193、
+// turn_token_budget 同被翻倍）。见标 ⇒ 映射器不再发 usage（callbacks 记录字段更全：
+// cached/reasoning/duration/finish_reason）；无标（直构单测/极简装配）仍走映射器兜底。
+type callbacksUsageKey struct{}
+
+func WithCallbacksUsage(ctx context.Context) context.Context {
+	return context.WithValue(ctx, callbacksUsageKey{}, true)
+}
+
+func CallbacksUsageActive(ctx context.Context) bool {
+	v, _ := ctx.Value(callbacksUsageKey{}).(bool)
+	return v
+}
+
 // WithCallCounter ctx 挂轮次计数器（每个 agent 运行作用域一个，iteration 由此而来）。
 func WithCallCounter(ctx context.Context) context.Context {
 	return akllm.WithCallCounter(ctx)

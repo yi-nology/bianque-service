@@ -687,7 +687,15 @@ func (r *Runner) runExecute(p *runPlan) (func(string) (string, error), func(), e
 		pipeTools = runtimeface.AliasTools(pipeTools, loopAliasesFor(toolAliases))
 	}
 	// 事件出口统一走 wrapEvent（SSE/reasoning-off/tracker 喂给同一处）。
-	em := newLoopEventMapper(wrapEvent, r.usageSink, r.traceC)
+	// 用量记账单源（2026-12-21 双计修复）：ctx 带 llm.WithCallbacksUsage 标记 ⇒ 组合根已挂
+	// llm.NewUsageHandler（eino callbacks 记录字段更全：cached/reasoning/duration/finish_reason）；
+	// loop 的 usage 增量片段是同一笔物理调用的第二份投影，再喂 usageSink 即双计
+	//（实弹 3 次调用 6 条 llm_usage / 汇总列与 turn 预算同翻倍）。无标（直构单测）仍走映射器兜底。
+	loopUsage := r.usageSink
+	if llm.CallbacksUsageActive(ctx) {
+		loopUsage = nil
+	}
+	em := newLoopEventMapper(wrapEvent, loopUsage, r.traceC)
 	// 账本作用域（批691）：环节级——同一环节的重试（协议重试/内重试）
 	// 共用同一账本，跨环节互不可见。
 	loopSession := invocationScope(req)

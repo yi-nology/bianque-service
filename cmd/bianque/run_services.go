@@ -145,7 +145,7 @@ func setupObservability(rootCtx context.Context, cfg *conf.Config, app *bootstra
 	}
 	// dispatcher 观测 ctx 同样豁免（批733：分派循环的受众是全库待认领会话，
 	// 认领走 Raw CTE 本不经回调，但其恢复/推进写面经 GORM——治理面显式跨用户）。
-	obsCtx := tenant.WithoutScope(callbacks.InitCallbacks(rootCtx, nil, handlers...))
+	obsCtx := llm.WithCallbacksUsage(tenant.WithoutScope(callbacks.InitCallbacks(rootCtx, nil, handlers...)))
 	isLeader := func() bool { return true }
 	if cfg.Mode == "cluster" {
 		ls := cluster.NewPGLeaseStore(sqlDB)

@@ -48,3 +48,30 @@ func TestRunOnUsageSink(t *testing.T) {
 		t.Fatalf("mock 用量应为正: %+v", first)
 	}
 }
+
+// 2026-12-21 双计回归：ctx 带 llm.WithCallbacksUsage 标记（组合根 setupObservability
+// 已挂 callbacks 的 llm.NewUsageHandler）时，loop 事件映射器不得再发 usage 片段
+// ——否则同一笔物理调用 callbacks + 映射器各记一条（实弹 3 次调用 6 条 llm_usage，
+// session 汇总列与 turn_token_budget 同被翻倍）。
+func TestRunUsageMapperSilentWhenCallbacksActive(t *testing.T) {
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recs []llm.UsageRecord
+	r := NewRunner(out.Reg, nil, llm.NewStaticRouter(llm.NewMockChatModel())).
+		WithUsageSink(func(rec llm.UsageRecord) { recs = append(recs, rec) })
+	req := RunRequest{
+		AgentSlug:   "specialists/io-analysis",
+		SessionID:   "s-usage-single",
+		CaseID:      "c-usage-single",
+		Instruction: "直接给出结论。",
+	}
+	ctx := llm.WithCallbacksUsage(context.Background())
+	if _, rerr := r.Run(ctx, req); rerr != nil {
+		t.Fatalf("Run 应收敛: %v", rerr)
+	}
+	if len(recs) != 0 {
+		t.Fatalf("callbacks 标记在场时 loop 映射器不得再发 usage（会双计），got %d 条", len(recs))
+	}
+}

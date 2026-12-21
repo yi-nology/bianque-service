@@ -1391,7 +1391,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	if engErr != nil {
 		return engErr
 	}
-	// 流式用量出口（agentrun 开流专用通道，与下方 callbacks 用量面板互斥不双计）：
+	// 用量出口（2026-12-21 单源化）：组合根把它挂给 llm.NewUsageHandler（eino callbacks
+	// 唯一记账源）；runner 侧 UsageSink 的 loop 映射器见 ctx 标记（llm.WithCallbacksUsage）
+	// 即静默，不再与 callbacks 双计（实弹 3 次调用 6 条 llm_usage 的修复）。
 	// sched 前置声明、闭包捕获——PublishUsage 仅在派发期触发，届时必已赋值。
 	usageSink := func(rec llm.UsageRecord) {
 		log.Infof("llm usage: model=%s stage=%s prompt=%d completion=%d",
@@ -1425,7 +1427,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	rnr := withEffectGate(withInvocationJournal(withSpawnQuota(buildRunner(reg, pool, models, skillLib, nil, cfg, builtinRegistry, builtinURLServers(effectiveMCP), policyGate, auditEmit, todoStore, memoryRecall, noWaitEmit), db, cfg, log), db), db)
 	// 观测面 + 注入/持久面尾链（批719 4 组装配）。
 	rnr.WithObservability(runner.ObservabilityOptions{
-		UsageSink:      usageSink, // 流式用量面（agentrun 专用通道，与 callbacks 面板互斥不双计）
+		UsageSink:      usageSink, // 兼容装配面：callbacks 在场时 loop 映射器静默（单源=callbacks）
 		SpawnSink:      spawnSink, // spawn 生命周期事件面（批次二百四十一）
 		TraceCollector: traceC,    // Trace 读模型投影（批713；单例跨 boot/reload 共享）
 	}).WithPersistence(runner.PersistenceOptions{

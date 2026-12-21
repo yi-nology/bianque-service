@@ -146,8 +146,10 @@ func (dp *Dispatcher) capabilities(ctx context.Context, db *gorm.DB) map[string]
 }
 
 // FailoverCandidates 改派候选（有序）：sameDomain=true 限同 route_group；false=跨域
-// 全表。均排除 tried、仅 kind=llm 且启用中，按能力画像（成功率降序，无画像退化为
-// 优先级+slug 表序）排序。
+// 全表。均排除 tried、仅 kind=llm 且启用中，且**工具面须覆盖失败专家**（toolCoverage：
+// 同 route_group 不等于同工具面——tooling 组里 zentao-mini / kylin-insight-gateway /
+// ask-ops 工具面互不相干，改派到无对应工具的专家只会白烧一轮并产出「无该工具」报告），
+// 按能力画像（成功率降序，无画像退化为优先级+slug 表序）排序。
 func (dp *Dispatcher) FailoverCandidates(ctx context.Context, from string, tried map[string]bool, sameDomain bool) []string {
 	def, ok := dp.c.Deps().Reg.Get(from)
 	if !ok || def.Kind != agents.KindLLM {
@@ -175,7 +177,8 @@ func (dp *Dispatcher) FailoverCandidates(ctx context.Context, from string, tried
 		if sameDomain && e.RouteGroup != group {
 			continue
 		}
-		if d, ok := dp.c.Deps().Reg.Get(e.Slug); !ok || d.Kind != agents.KindLLM {
+		d, ok := dp.c.Deps().Reg.Get(e.Slug)
+		if !ok || d.Kind != agents.KindLLM || !toolCoverage(def, d) {
 			continue
 		}
 		if !contract.ExpertEnabled(ctx, dp.c.Deps(), e.Slug) {
@@ -210,6 +213,58 @@ func (dp *Dispatcher) FailoverCandidates(ctx context.Context, from string, tried
 		out = append(out, c.slug)
 	}
 	return out
+}
+
+// toolCoverage 改派候选工具面覆盖判定：失败专家声明的每个非内置（platform）MCP
+// 授予都必须被候选的授予覆盖——同 server 且候选 allow 覆盖 from 的 allow（候选
+// allow 空=该 server 全部工具；from allow 空=需要该 server 全部工具，候选也必须
+// allow 空）。失败专家未声明任何非内置 MCP 授予（纯推理/纯平台工具）时恒兼容。
+// 2026-12-21 43 实弹：zentao-pm-analyst 步骤失败后同 route_group=tooling 改派到
+// platform/terminal-assistant（ask-ops 工具面），白烧一轮产出「本会话无 get_bugs」。
+func toolCoverage(from, cand *agents.AgentDef) bool {
+	type grant struct {
+		all   bool
+		tools map[string]bool
+	}
+	candGrants := map[string]*grant{}
+	for _, g := range cand.Tools {
+		if g.Server == "" || g.Server == agents.BuiltinServerName {
+			continue
+		}
+		gs := candGrants[g.Server]
+		if gs == nil {
+			gs = &grant{tools: map[string]bool{}}
+			candGrants[g.Server] = gs
+		}
+		if len(g.Allow) == 0 {
+			gs.all = true
+			continue
+		}
+		for _, t := range g.Allow {
+			gs.tools[t] = true
+		}
+	}
+	for _, g := range from.Tools {
+		if g.Server == "" || g.Server == agents.BuiltinServerName {
+			continue
+		}
+		gs := candGrants[g.Server]
+		if gs == nil {
+			return false
+		}
+		if gs.all {
+			continue
+		}
+		if len(g.Allow) == 0 {
+			return false // from 需要该 server 全量工具，候选只授了子集
+		}
+		for _, need := range g.Allow {
+			if !gs.tools[need] {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // StickyFailover 粘性失败改派（专家调度设计 2026-09-24 泛化，自 steps.go 拆出）：策略

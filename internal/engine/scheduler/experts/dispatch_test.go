@@ -367,3 +367,141 @@ func TestStickyFailoverClassDrivesFailover(t *testing.T) {
 		})
 	}
 }
+
+// dispatchToolRegistry 工具面夹具：同 route_group=tooling 放三种工具面专家——
+// os-a(zentao-mini 全量)/os-b(kylin-insight 窄 allow)/os-c(zentao-mini 全量)，
+// 外加跨域 net-c(zentao-mini 全量)。改派候选只应落在工具面被覆盖者上。
+func dispatchToolRegistry(t *testing.T) *agents.Registry {
+	t.Helper()
+	mf := func(s string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(s)} }
+	fs := fstest.MapFS{
+		"_shared/agents.yaml":          mf("api_version: 1\nroute_groups: [tooling, net]\n"),
+		"_shared/scheduler.yaml":       mf("slug: workflow/ops-scheduler\nname: 调度\nlayer: primary\nkind: engine\ndispatch_allow: []\n"),
+		"_shared/fault-diagnosis.yaml": mf("slug: workflow/fault-diagnosis\nname: 诊断\nlayer: flow\nkind: engine\npluggable: false\n"),
+		"_shared/heal-plan.yaml":       mf("slug: workflow/heal-plan\nname: 方案\nlayer: flow\nkind: engine\npluggable: false\n"),
+		"_shared/heal-execute.yaml":    mf("slug: workflow/heal-execute\nname: 执行\nlayer: flow\nkind: engine\npluggable: false\n"),
+		"_shared/change-control.yaml":  mf("slug: compliance/change-control\nname: 变更\nlayer: governance\nkind: engine\npluggable: false\n"),
+		"_shared/post-verify.yaml":     mf("slug: compliance/post-verify\nname: 验证\nlayer: governance\nkind: engine\npluggable: false\n"),
+		"_shared/ask-ops.yaml":         mf("slug: platform/ask-ops\nname: 问答\nlayer: support\nkind: engine\npluggable: false\n"),
+		"_shared/security-guard.yaml":  mf("slug: specialists/security-guard\nname: 安全\nlayer: expert\nkind: engine\npluggable: false\nroute_priority: P0\nroute_group: tooling\n"),
+		"_shared/kb.yaml":              mf("slug: specialists/kb\nname: 知识\nlayer: expert\nkind: engine\npluggable: false\nroute_priority: P4\nroute_group: tooling\n"),
+		"tooling/pack.yaml":            mf("api_version: 1\nname: tooling\nversion: 1.0.0\n"),
+		"net/pack.yaml":                mf("api_version: 1\nname: net\nversion: 1.0.0\n"),
+		"tooling/a/agent.yaml": mf("slug: specialists/os-a\nname: 甲\nlayer: expert\nkind: llm\nmax_iterations: 5\n" +
+			"route_priority: P1\nroute_group: tooling\nprompt_file: prompt.md\n" +
+			"tools:\n  - server: zentao-mini\n    allow: []\n"),
+		"tooling/a/prompt.md": mf("# 甲\n"),
+		"tooling/b/agent.yaml": mf("slug: specialists/os-b\nname: 乙\nlayer: expert\nkind: llm\nmax_iterations: 5\n" +
+			"route_priority: P2\nroute_group: tooling\nprompt_file: prompt.md\n" +
+			"tools:\n  - server: kylin-insight\n    allow: [insights_status]\n"),
+		"tooling/b/prompt.md": mf("# 乙\n"),
+		"tooling/c/agent.yaml": mf("slug: specialists/os-c\nname: 丙\nlayer: expert\nkind: llm\nmax_iterations: 5\n" +
+			"route_priority: P3\nroute_group: tooling\nprompt_file: prompt.md\n" +
+			"tools:\n  - server: zentao-mini\n    allow: []\n"),
+		"tooling/c/prompt.md": mf("# 丙\n"),
+		"net/c/agent.yaml": mf("slug: specialists/net-c\nname: 丁\nlayer: expert\nkind: llm\nmax_iterations: 5\n" +
+			"route_priority: P5\nroute_group: net\nprompt_file: prompt.md\n" +
+			"tools:\n  - server: zentao-mini\n    allow: []\n"),
+		"net/c/prompt.md": mf("# 丁\n"),
+	}
+	out, err := agents.LoadExperts(fs, 5)
+	if err != nil {
+		t.Fatalf("load experts: %v", err)
+	}
+	return out.Reg
+}
+
+// TestToolCoverage 工具面覆盖判定：server 覆盖 + allow 覆盖（空=全量）双向语义。
+func TestToolCoverage(t *testing.T) {
+	def := func(grants ...agents.ToolGrant) *agents.AgentDef {
+		return &agents.AgentDef{Tools: grants}
+	}
+	cases := []struct {
+		name       string
+		from, cand *agents.AgentDef
+		want       bool
+	}{
+		{"from 无工具恒兼容", def(), def(agents.ToolGrant{Server: "kylin-insight"}), true},
+		{"from 仅平台工具恒兼容", def(agents.ToolGrant{Server: "platform", Allow: []string{"web_search"}}), def(), true},
+		{"同 server 全量对全量", def(agents.ToolGrant{Server: "zentao-mini"}), def(agents.ToolGrant{Server: "zentao-mini"}), true},
+		{"不同 server 不兼容", def(agents.ToolGrant{Server: "zentao-mini"}), def(agents.ToolGrant{Server: "ask-ops"}), false},
+		{"候选 allow 子集不覆盖 from 全量", def(agents.ToolGrant{Server: "zentao-mini"}), def(agents.ToolGrant{Server: "zentao-mini", Allow: []string{"get_bugs"}}), false},
+		{"候选 allow 覆盖 from allow", def(agents.ToolGrant{Server: "k", Allow: []string{"a", "b"}}), def(agents.ToolGrant{Server: "k", Allow: []string{"c", "a", "b"}}), true},
+		{"候选 allow 缺 from 所需工具", def(agents.ToolGrant{Server: "k", Allow: []string{"a", "b"}}), def(agents.ToolGrant{Server: "k", Allow: []string{"a"}}), false},
+		{"候选全量覆盖 from 子集", def(agents.ToolGrant{Server: "k", Allow: []string{"a"}}), def(agents.ToolGrant{Server: "k"}), true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := toolCoverage(tc.from, tc.cand); got != tc.want {
+				t.Fatalf("toolCoverage=%v，期望 %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestFailoverCandidatesRequireToolCoverage 同域改派只收工具面被覆盖的候选：
+// os-a(zentao-mini) → os-c(zentao-mini)，不同工具面的 os-b(kylin-insight) 被排除。
+func TestFailoverCandidatesRequireToolCoverage(t *testing.T) {
+	reg := dispatchToolRegistry(t)
+	dp := New(&fakeCore{deps: &contract.Deps{Reg: reg, Plug: agents.NewPlugboard(reg.Slugs(), nil)}})
+	got := dp.FailoverCandidates(context.Background(), "specialists/os-a", map[string]bool{"specialists/os-a": true}, true)
+	if len(got) != 1 || got[0] != "specialists/os-c" {
+		t.Fatalf("同域候选应只剩工具面覆盖的 os-c，实际 %v", got)
+	}
+	// 跨域池同样过工具面闸：net-c 覆盖 zentao-mini，应落在候选里。
+	cross := dp.FailoverCandidates(context.Background(), "specialists/os-a", map[string]bool{"specialists/os-a": true}, false)
+	found := false
+	for _, s := range cross {
+		if s == "specialists/os-b" {
+			t.Fatalf("跨域候选不应含工具面不兼容的 os-b: %v", cross)
+		}
+		if s == "specialists/net-c" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("跨域候选应含工具面覆盖的 net-c: %v", cross)
+	}
+}
+
+// TestStickyFailoverSkipsIncompatibleToolSurface 全链行为：失败专家工具面无同域
+// 覆盖者时不做「无工具兄弟」的空转改派（实弹：zentao-pm-analyst → terminal-assistant
+// 白烧一轮产出「无 get_bugs」）；有覆盖者时只改派到覆盖者。
+func TestStickyFailoverSkipsIncompatibleToolSurface(t *testing.T) {
+	reg := dispatchToolRegistry(t)
+	db := dispatchTestDB(t)
+	flow := &fakeFlow{err: errors.New("候选专家也失败")}
+	cross := true
+	core := &fakeCore{
+		deps: &contract.Deps{
+			Reg: reg, Plug: agents.NewPlugboard(reg.Slugs(), nil), DB: db,
+			FailoverCrossDomain: &cross,
+		},
+		pub: &fakePublisher{}, flow: flow,
+	}
+	dp := New(core)
+	call := contract.StepCall{
+		Ctx: context.Background(), Wctx: context.Background(), DB: db,
+		Sess:   &model.Session{SessionID: "s1", CaseID: "c1"},
+		Caller: "user", StepType: "readonly",
+	}
+	// os-a 有覆盖者 os-c：非瞬态错误只改派 os-c。
+	_, err := dp.StickyFailover(call, "specialists/os-a", 1, errors.New("磁盘空间不足"))
+	if err == nil {
+		t.Fatal("候选失败时应返回错误")
+	}
+	if len(flow.ran) != 1 || flow.ran[0] != "specialists/os-c" {
+		t.Fatalf("改派调用序列应=[specialists/os-c]，实际=%v", flow.ran)
+	}
+
+	// os-b(kylin-insight) 在同域无工具面覆盖者：瞬态错误 + 跨域兜底也不得改派
+	// （net-c 是 zentao-mini 工具面，覆盖不了 kylin-insight）。
+	flow.ran = nil
+	_, err = dp.StickyFailover(call, "specialists/os-b", 2, errors.New("dial tcp: connection refused"))
+	if err == nil {
+		t.Fatal("无兼容候选时应返回原错误")
+	}
+	if len(flow.ran) != 0 {
+		t.Fatalf("工具面无覆盖者时不应改派，实际=%v", flow.ran)
+	}
+}

@@ -111,3 +111,35 @@ func TestRetryFeedbackCarriesEnumVocab(t *testing.T) {
 		t.Errorf("重试回喂缺「省略该字段」出路: %q", queries[1])
 	}
 }
+
+// 空正文重试回喂（2026-12-22 43 实弹 zentao-defect-audit n2/n3）：模型思考吃满输出
+// 上限被截断 → 正文为空 → ErrNotReport；通用反馈不点破截断，重试照旧被截断。回喂
+// 必须明说「上次输出为空/输出长度上限/直接输出最终报告 JSON」。
+func TestRetryFeedbackEmptyOutputMentionsLengthTruncation(t *testing.T) {
+	def := &agents.AgentDef{Slug: "test/agent"}
+	good := `{"agent_name":"a","domain":"d","conclusion":"c","confidence":"high"}`
+	var queries []string
+	calls := 0
+	run := func(q string) (string, error) {
+		calls++
+		queries = append(queries, q)
+		if calls == 1 {
+			return "   \n\n  ", nil
+		}
+		return good, nil
+	}
+	var tracker agentrun.SideEffectTracker
+	r := &Runner{}
+	rep, err := r.runWithProtocolRetry(&tracker, def, run, "q", RunRequest{}, nil)
+	if err != nil || rep == nil {
+		t.Fatalf("空正文重试后应成功: %v", err)
+	}
+	if len(queries) != 2 {
+		t.Fatalf("应恰好两次调用，实际 %d", len(queries))
+	}
+	for _, want := range []string{"上次输出为空", "输出长度上限", "直接输出最终统一报告", "scope 限 in|out"} {
+		if !strings.Contains(queries[1], want) {
+			t.Errorf("空正文重试回喂缺 %q: %q", want, queries[1])
+		}
+	}
+}

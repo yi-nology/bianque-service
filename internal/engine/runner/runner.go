@@ -944,6 +944,13 @@ func (r *Runner) runWithProtocolRetry(tracker *agentrun.SideEffectTracker, def *
 		parseErr, strings.Join(protocol.AllScopes(), "|"), strings.Join(protocol.AllDecisions(), "|"), out)
 	if runErr != nil {
 		feedback = fmt.Sprintf("上次调用失败：%v", runErr)
+	} else if strings.TrimSpace(out) == "" {
+		// 空正文（常见=推理 token 吃满输出上限被截断：finish_reason=length、text 为空）——
+		// 通用协议反馈只说「不是报告 JSON」，模型下一轮照旧长思考再被截断（2026-12-22
+		// 43 实弹 zentao-defect-audit n2/n3：6400 输出上限全耗在思考里，正文 0 字）。
+		// 明确告知「空正文 + 直接落笔」并保留词表回喂。
+		feedback = fmt.Sprintf("上次输出为空（未落任何正文，通常是被输出长度上限截断或只思考未落笔）：%v；请立即直接输出最终统一报告 JSON 正文（不要只写思考过程、不要复述全部原始数据，字段齐全即可）；枚举字段合法值——scope 限 %s、decision 限 %s（不确定就省略该字段，严禁写自由文本）；steps 字段仅收可执行 shell 命令，说明性/建议性内容放 conclusion 或 needs_followup。",
+			parseErr, strings.Join(protocol.AllScopes(), "|"), strings.Join(protocol.AllDecisions(), "|"))
 	}
 	// 重试留痕（批次二百九十五，dsh assistant/attempt 等价物）：时间线显式标记
 	// 「首轮失败→重试」，此前两段近似重复环节无解释（排障误读为模型重复劳动）。

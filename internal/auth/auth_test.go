@@ -418,16 +418,22 @@ func TestTenantCtxRules(t *testing.T) {
 		t.Fatal("分享主体应 WithoutScope")
 	}
 	c2 := app.NewContext(1)
-	if got := a.tenantCtx(base, c2, "alice", RoleUser); tenant.ScopeSkipped(got) || tenant.FromContext(got) != "alice" {
-		t.Fatalf("登录主体应进己桶: %q", tenant.FromContext(got))
+	if got := a.tenantCtx(base, c2, "alice", RoleUser); tenant.ScopeSkipped(got) {
+		t.Fatal("登录主体不应跳过租户谓词")
+	} else if v, ok := tenant.FromContext(got); !ok || v != "alice" {
+		t.Fatalf("登录主体应进己桶: %q", v)
 	}
 	a.SetAnonScope(func(clientID, ip string) string { return "anon:c1" })
-	if got := a.tenantCtx(base, c2, "", RoleAnonymous); tenant.ScopeSkipped(got) || tenant.FromContext(got) != "anon:c1" {
-		t.Fatalf("匿名应进 anon 桶: %q", tenant.FromContext(got))
+	if got := a.tenantCtx(base, c2, "", RoleAnonymous); tenant.ScopeSkipped(got) {
+		t.Fatal("匿名不应跳过租户谓词")
+	} else if v, ok := tenant.FromContext(got); !ok || v != "anon:c1" {
+		t.Fatalf("匿名应进 anon 桶: %q", v)
 	}
 	a.SetAnonScope(nil)
-	if got := a.tenantCtx(base, c2, "", RoleAnonymous); tenant.ScopeSkipped(got) || tenant.FromContext(got) != tenant.Default {
-		t.Fatalf("全无应落 default 桶: %q", tenant.FromContext(got))
+	if got := a.tenantCtx(base, c2, "", RoleAnonymous); tenant.ScopeSkipped(got) {
+		t.Fatal("全无不应跳过租户谓词")
+	} else if v, ok := tenant.FromContext(got); !ok || v != tenant.Default {
+		t.Fatalf("全无应落 default 桶: %q", v)
 	}
 }
 

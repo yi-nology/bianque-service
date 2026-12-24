@@ -405,7 +405,11 @@ func (a *Authenticator) tenantCtx(ctx context.Context, c *app.RequestContext, su
 			return tenant.NewContext(ctx, id)
 		}
 	}
-	return ctx
+	// 全无（匿名且未配 anonScope）：显式落 default 桶。gormx v0.22 起 ctx 无租户
+	// 声明即 ErrNoTenant fail-closed（不再静默回落 Default），此处不显式声明会把
+	// 容错模式请求全部查询炸掉；NewContext(ctx, Default) 保持旧「裸 ctx=default 桶」
+	// 的可观察行为。
+	return tenant.NewContext(ctx, tenant.Default)
 }
 
 // SetTenantIsolation 注入隔离开关（conf auth.isolation；run.go 装配期一次）。

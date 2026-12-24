@@ -233,7 +233,7 @@ func TestTriggerRunDispatchesEligibleOnceAndCaps(t *testing.T) {
 		if row.Status != model.ReqStatusInProgress {
 			t.Fatalf("需求 #%d 应推进 in_progress: %s", want.id, row.Status)
 		}
-		ids, _ := repo.LinkedSessionIDs(context.Background(), db, fmt.Sprintf("%d", want.id))
+		ids, _ := repo.LinkedSessionIDs(tenant.WithoutScope(context.Background()), db, fmt.Sprintf("%d", want.id))
 		if len(ids) != 1 || ids[0] != want.sess {
 			t.Fatalf("需求 #%d 关联会话不符: %v", want.id, ids)
 		}

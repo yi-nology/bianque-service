@@ -114,10 +114,10 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 
 	responder := sse.NewResponder(
 		&runEventSource{hub: s.hub, runID: id, bodyMode: bodyMode},
-		func(cursor uint64) []sse.Event {
+		func(ctx context.Context, cursor uint64) []sse.Event {
 			var out []sse.Event
 			for {
-				rows, err := repo.ListEvents(r.Context(), s.db, id, cursor, replayPageSize)
+				rows, err := repo.ListEvents(ctx, s.db, id, cursor, replayPageSize)
 				if err != nil {
 					return out // 回放失败不掐流：实时面照常（与既有语义一致）
 				}

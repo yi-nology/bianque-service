@@ -30,7 +30,12 @@ func svcFixture(t *testing.T) (*RequirementSvc, *gorm.DB, context.Context) {
 		t.Fatalf("partial index: %v", err)
 	}
 	repo.EnableCreatorScope(db)
-	ctx := context.Background()
+	// gormx v0.22 起 ctx 无租户声明即 fail-closed（ErrNoTenant），不再静默回落
+	// Default 桶：夹具 db 句柄与返回 ctx 兜底显式 Default 桶——测试里的直写/直读与
+	// 未自包桶的服务调用保持旧「裸 ctx=default 桶」可观察语义；自带桶（alice 等）
+	// 的测试不受影响（NewContext 覆盖声明）。
+	db = db.WithContext(tenant.NewContext(context.Background(), tenant.Default))
+	ctx := tenant.NewContext(context.Background(), tenant.Default)
 	return NewRequirementSvc(db, true), db, ctx
 }
 

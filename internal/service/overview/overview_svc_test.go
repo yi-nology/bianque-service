@@ -21,7 +21,14 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/credential"
 	"git.enjoye.top/enjoydream/bianque/internal/service/expert"
 	"git.enjoye.top/enjoydream/bianque/internal/service/inventory"
+	"github.com/oekit/gormx/tenant"
 )
+
+// tenantCtx 测试用显式 Default 租户桶 ctx。gormx v0.22 起 ctx 无租户声明即
+// fail-closed（ErrNoTenant），不再静默回落 Default 桶——本包夹具挂
+// EnableCreatorScope，裸 ctx 的种子写入/服务调用改显式桶声明，可观察语义与旧
+// 「裸 ctx=default 桶」等价；生产路径由 auth 中间件注入真实桶，不受影响。
+func tenantCtx() context.Context { return tenant.NewContext(context.Background(), tenant.Default) }
 
 func newOverviewFixture(t *testing.T) (*OverviewSvc, *approval.ApprovalSvc, *gorm.DB) {
 	t.Helper()
@@ -40,6 +47,10 @@ func newOverviewFixture(t *testing.T) (*OverviewSvc, *approval.ApprovalSvc, *gor
 	inventory := inventory.NewInventorySvc(store, nil, t.TempDir(), db, nil)
 	creds := credential.NewCredentialSvc(db, nil, nil, credentials.NewStore(db, nil, nil), nil, nil)
 	autos := automation.NewAutomationSvc(db, nil, nil, nil)
+	// 返回的 db 句柄兜底 Default 桶：测试里的直写 db.Create（不经显式 ctx 的服务
+	// 面）在 gormx v0.22 fail-closed 下裸 ctx 即 ErrNoTenant，声明后与旧「裸
+	// ctx=default 桶」语义等价；显式 WithContext 的调用不受影响。
+	db = db.WithContext(tenantCtx())
 	return NewOverviewSvc(db, experts, inventory, creds, autos, OverviewLLM{Mock: true, Model: "mock-model"}), approval.NewApprovalSvc(db, nil, time.Minute, "test-secret"), db
 }
 
@@ -76,11 +87,11 @@ func TestOverviewAggregate(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	must(repo.CreateApproval(context.Background(), db, &model.Approval{
+	must(repo.CreateApproval(tenantCtx(), db, &model.Approval{
 		ApprovalID: "ap-pending", CaseID: "c1", SessionID: "s1", Status: "pending",
 		PlanReport: []byte(`{}`), PlanHash: "h1", RiskLevel: 3, ExpiresAt: now.Add(time.Hour), CreatedAt: now,
 	}))
-	must(repo.CreateApproval(context.Background(), db, &model.Approval{
+	must(repo.CreateApproval(tenantCtx(), db, &model.Approval{
 		ApprovalID: "ap-ok", CaseID: "c2", SessionID: "s2", Status: "approved",
 		PlanReport: []byte(`{}`), PlanHash: "h2", RiskLevel: 1, ExpiresAt: now.Add(time.Hour), CreatedAt: now,
 	}))
@@ -96,7 +107,7 @@ func TestOverviewAggregate(t *testing.T) {
 		must(db.Create(&st).Error)
 	}
 
-	out, err := ov.Aggregate(context.Background(), "", 7)
+	out, err := ov.Aggregate(tenantCtx(), "", 7)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +170,7 @@ func TestOverviewAggregate(t *testing.T) {
 
 func TestApprovalListFilterAndTotal(t *testing.T) {
 	_, approvals, db := newOverviewFixture(t)
-	ctx := context.Background()
+	ctx := tenantCtx()
 	now := time.Now()
 	for _, a := range []model.Approval{
 		{ApprovalID: "p1", CaseID: "c", SessionID: "s", Status: "pending", PlanReport: []byte(`{}`), PlanHash: "h1", ExpiresAt: now.Add(time.Hour), CreatedAt: now.Add(-3 * time.Hour)},
@@ -202,7 +213,7 @@ func TestApprovalListFilterAndTotal(t *testing.T) {
 // 运营面不返回（2026-09-29 权限面收口——此前普通用户可读全系统 token 用量与凭证审计）。
 func TestOverviewAggregateViewerScope(t *testing.T) {
 	ov, _, db := newOverviewFixture(t)
-	ctx := context.Background()
+	ctx := tenantCtx()
 	now := time.Now()
 	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	todayMid := dayStart.Add(time.Since(dayStart) / 2)
@@ -261,7 +272,7 @@ func TestOverviewAggregateViewerScope(t *testing.T) {
 // 窗口化与同环比（批次一百五十八）：14 天档位、上一同长窗口用量对照、非法天数回落。
 func TestOverviewAggregateWindowDeltas(t *testing.T) {
 	ov, _, db := newOverviewFixture(t)
-	ctx := context.Background()
+	ctx := tenantCtx()
 	now := time.Now()
 	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	todayMid := dayStart.Add(time.Since(dayStart) / 2)
@@ -307,7 +318,7 @@ func TestOverviewAggregateWindowDeltas(t *testing.T) {
 // 洞察面（批次一百五十八）：时延分位/合议质量/失败归因/告警汇总 + 属主过滤。
 func TestOverviewInsightFaces(t *testing.T) {
 	ov, _, db := newOverviewFixture(t)
-	ctx := context.Background()
+	ctx := tenantCtx()
 	now := time.Now()
 	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	todayMid := dayStart.Add(time.Since(dayStart) / 2)
@@ -411,7 +422,7 @@ func TestOverviewInsightFaces(t *testing.T) {
 // 报表扩展（批次一百五十八）：团队段聚合/逐日失败与时长/模型均耗时与成本。
 func TestUsageReportTeamsDurationAndModel(t *testing.T) {
 	ov, _, db := newOverviewFixture(t)
-	ctx := context.Background()
+	ctx := tenantCtx()
 	now := time.Now()
 	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	todayMid := dayStart.Add(time.Since(dayStart) / 2)
@@ -500,7 +511,7 @@ func TestUsageReportTeamsDurationAndModel(t *testing.T) {
 // 活动流查询（批次一百五十八）：类型白名单过滤 + 属主过滤 + 游标尾随 + 回放倒序。
 func TestOverviewActivityFeed(t *testing.T) {
 	_, _, db := newOverviewFixture(t)
-	ctx := context.Background()
+	ctx := tenantCtx()
 	now := time.Now()
 
 	must := func(err error) {

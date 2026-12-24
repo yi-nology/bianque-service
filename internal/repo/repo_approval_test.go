@@ -305,7 +305,10 @@ func TestListAndCountApprovalsSameFilters(t *testing.T) {
 	seedApproval(t, aliceCtx, db, "ap-a1", "s1", "alice", model.ApprovalPending, time.Now().Add(time.Hour))
 	seedApproval(t, aliceCtx, db, "ap-a2", "s1", "alice", model.ApprovalApproved, time.Now().Add(time.Hour))
 	seedApproval(t, bobCtx, db, "ap-b1", "s2", "bob", model.ApprovalPending, time.Now().Add(time.Hour))
-	seedApproval(t, base, db, "ap-legacy", "s3", "", model.ApprovalPending, time.Now().Add(time.Hour))
+	// 历史匿名单据（default 桶）：gormx v0.22 起 Create 回调要求 ctx 声明租户
+	// （fail-closed），零值 creator 从 ctx 回填——显式 Default 桶播种，creator
+	// 落库为 "default"，与旧「裸 ctx=default 桶」的可观察语义等价。
+	seedApproval(t, tenant.NewContext(base, tenant.Default), db, "ap-legacy", "s3", "", model.ApprovalPending, time.Now().Add(time.Hour))
 
 	// admin（WithoutScope）：全量 4 张
 	all, err := ListApprovals(adminCtx, db, "", "", 50, 0)
@@ -362,13 +365,14 @@ func TestListAndCountApprovalsSameFilters(t *testing.T) {
 		t.Fatalf("bob 应只见己单 1 张: %d", len(bobs))
 	}
 
-	// 裸 ctx = default 桶：只命中 default 桶行（历史匿名单），不见 alice/bob 单
-	bare, err := ListApprovals(base, db, "", "", 50, 0)
+	// default 桶 ctx（gormx v0.22 fail-closed，裸 ctx 即 ErrNoTenant）：只命中
+	// default 桶行（历史匿名单），不见 alice/bob 单
+	bare, err := ListApprovals(tenant.NewContext(base, tenant.Default), db, "", "", 50, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(bare) != 1 || bare[0].ApprovalID != "ap-legacy" {
-		t.Fatalf("裸 ctx 应只见 default 桶匿名单 1 张: %d", len(bare))
+		t.Fatalf("default 桶应只见匿名单 1 张: %d", len(bare))
 	}
 
 	// 分页（admin 面）：limit/offset 生效（新→旧排序）

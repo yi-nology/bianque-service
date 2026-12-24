@@ -38,15 +38,15 @@ require (
 	github.com/oekit/bootstrap/nacos v0.3.29
 	github.com/oekit/concurrency v0.55.0
 	github.com/oekit/gormx v0.22.0
-	github.com/oekit/hertz v0.22.2
+	github.com/oekit/hertz v0.22.3
 	github.com/oekit/logx v0.19.0
 	github.com/oekit/metrics v0.8.0
 	github.com/oekit/middleware v0.34.1
 	github.com/oekit/network v0.19.1
-	github.com/oekit/pkg v0.89.0
+	github.com/oekit/pkg v0.89.1
 	github.com/oekit/registry/nacos v0.4.2
 	github.com/oekit/timertask v0.6.6
-	github.com/oekit/timertask/redis v0.5.2
+	github.com/oekit/timertask/redis v0.5.3
 	github.com/oekit/tracing v0.11.0
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3

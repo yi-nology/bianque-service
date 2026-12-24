@@ -43,7 +43,7 @@ require (
 	github.com/oekit/metrics v0.8.0
 	github.com/oekit/middleware v0.34.1
 	github.com/oekit/network v0.19.1
-	github.com/oekit/pkg v0.89.1
+	github.com/oekit/pkg v0.90.0
 	github.com/oekit/registry/nacos v0.4.2
 	github.com/oekit/timertask v0.6.6
 	github.com/oekit/timertask/redis v0.5.3

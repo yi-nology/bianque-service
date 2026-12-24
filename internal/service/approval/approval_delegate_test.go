@@ -72,7 +72,9 @@ func delegateSubmit(t *testing.T, svc *ApprovalSvc, caseID, creator string) stri
 	if err := svc.db.Create(step).Error; err != nil {
 		t.Fatal(err)
 	}
-	id, err := svc.Submit(context.Background(), sess, step, plan, 2, []byte("{}"))
+	// 提审走提审人桶（生产同款：引擎 ctx 自带 creator 桶；gormx v0.22 起裸 ctx
+	// fail-closed，显式声明取代旧隐式回落；无谓词夹具下声明无副作用）。
+	id, err := svc.Submit(tenant.NewContext(context.Background(), creator), sess, step, plan, 2, []byte("{}"))
 	if err != nil {
 		t.Fatal(err)
 	}

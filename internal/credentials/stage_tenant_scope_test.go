@@ -11,6 +11,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/oekit/gormx/tenant"
 )
 
 // 回归（2026-12-21 43 实弹）：批733 收编 gormx/tenant 后，后台 staging 裸 ctx 的
@@ -33,15 +34,18 @@ func TestStageIgnoresCreatorTenantPredicate(t *testing.T) {
 	}
 	store := NewStore(db, key, loadBuiltin(t))
 	ctx := context.Background()
-	if _, err := store.Create(ctx, "ssh", "host-01", map[string]string{
+	// gormx v0.22 起 ctx 无租户声明 fail-closed（ErrNoTenant），夹具建模改为显式
+	// 桶：建行走 admin 桶（行 creator 显式 admin，回填不生效），读前提用显式 Default
+	// 桶——语义与旧「裸 ctx=Default 桶」等价。
+	if _, err := store.Create(tenant.NewContext(ctx, "admin"), "ssh", "host-01", map[string]string{
 		"address": "10.1.1.39", "username": "ops", "private_key": "KP",
 	}, nil, "global", "", "admin"); err != nil {
 		t.Fatal(err)
 	}
-	// 夹具前提：裸 ctx（Default 租户）经谓词看不到 admin 行——若这步不成立说明
+	// 夹具前提：Default 租户桶经谓词看不到 admin 行——若这步不成立说明
 	// 夹具没走上生产同款谓词路径，回归就无意义。
-	if rows, err := store.List(ctx); err != nil || len(rows) != 0 {
-		t.Fatalf("夹具前提失效：裸 ctx 应被 creator 谓词滤掉 admin 行，得到 %d（err=%v）", len(rows), err)
+	if rows, err := store.List(tenant.NewContext(ctx, tenant.Default)); err != nil || len(rows) != 0 {
+		t.Fatalf("夹具前提失效：Default 桶应被 creator 谓词滤掉 admin 行，得到 %d（err=%v）", len(rows), err)
 	}
 	st, err := NewStager(loadBuiltin(t), store, filepath.Join(t.TempDir(), "run", "credentials"), "inst-a")
 	if err != nil {

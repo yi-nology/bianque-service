@@ -229,12 +229,13 @@ func waitCard(t *testing.T, got chan struct{}) {
 // 落审批行（执行器凭据签发与 SKIPPED 跳过的判据单源）；空集=行不落（全量语义）。
 func TestDecidePartialApprovalSteps(t *testing.T) {
 	svc, db, aid := dsFixture(t, 1, "restart")
-	ctx := context.Background()
+	ctx := tenantCtx()
 	if ok, err := svc.Decide(ctx, aid, "approved", "op1", "", "", nil); err != nil || !ok {
 		t.Fatalf("全量放行: %v", err)
 	}
 	var a model.Approval
-	db.Where("approval_id = ?", aid).First(&a)
+	// 裸 ctx 查询 fail-closed（gormx v0.22），夹具直读行带显式桶。
+	db.WithContext(ctx).Where("approval_id = ?", aid).First(&a)
 	if a.ApprovedSteps != "" {
 		t.Fatalf("全量放行不应落步骤集: %q", a.ApprovedSteps)
 	}
@@ -244,7 +245,7 @@ func TestDecidePartialApprovalSteps(t *testing.T) {
 		t.Fatalf("部分放行: %v", err)
 	}
 	var b model.Approval
-	db2.Where("approval_id = ?", aid2).First(&b)
+	db2.WithContext(ctx).Where("approval_id = ?", aid2).First(&b)
 	if b.ApprovedSteps != "[1,3]" {
 		t.Fatalf("部分放行步骤集应落库: %q", b.ApprovedSteps)
 	}

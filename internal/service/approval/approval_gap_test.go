@@ -10,7 +10,6 @@
 package approval
 
 import (
-	"context"
 	"strings"
 	"testing"
 	"time"
@@ -102,7 +101,7 @@ func TestApprovalExpiredFor(t *testing.T) {
 // 必须绑定 host/审批单/命令集（approve-what-you-execute）。
 func TestApprovalMintExecToken(t *testing.T) {
 	svc, _, aid := dsFixture(t, 2, "restart")
-	ctx := context.Background()
+	ctx := tenantCtx()
 	cmds := []string{"systemctl restart app"}
 
 	if _, err := svc.MintExecToken(ctx, aid, "", cmds); err == nil {
@@ -148,7 +147,7 @@ func TestApprovalMintExecToken(t *testing.T) {
 // TestApprovalGrantSessionSameAndAll 会话授权：L4 恒拒；同类授权幂等保留首任操作者。
 func TestApprovalGrantSessionSameAndAll(t *testing.T) {
 	svc, db, _ := dsFixture(t, 2, "restart")
-	ctx := context.Background()
+	ctx := tenantCtx()
 	if err := db.AutoMigrate(&model.SessionGrant{}); err != nil {
 		t.Fatalf("migrate session_grant: %v", err)
 	}
@@ -190,7 +189,7 @@ func TestApprovalGrantSessionSameAndAll(t *testing.T) {
 // TestApprovalListAndPlanHash 审批单列表（状态/提审人过滤）与方案哈希防原样重提。
 func TestApprovalListAndPlanHash(t *testing.T) {
 	svc, db, aid := dsFixture(t, 2, "restart")
-	ctx := context.Background()
+	ctx := tenantCtx()
 
 	rows, total, err := svc.List(ctx, "", "", 10, 0)
 	if err != nil {
@@ -232,7 +231,7 @@ func TestApprovalListAndPlanHash(t *testing.T) {
 // TestApprovalCancelPending 待批单取消：只允许 pending → cancelled 一次迁移。
 func TestApprovalCancelPending(t *testing.T) {
 	svc, db, aid := dsFixture(t, 2, "restart")
-	ctx := context.Background()
+	ctx := tenantCtx()
 
 	ok, err := svc.CancelPending(ctx, aid, "user-a", "用户取消")
 	if err != nil || !ok {

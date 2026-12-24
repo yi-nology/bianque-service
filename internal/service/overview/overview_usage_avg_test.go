@@ -15,7 +15,6 @@ package overview
 // ⇒ 两个面对同一份数据给出两个口径，是「同一个数两个说法」的典型形态。
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -24,7 +23,7 @@ import (
 
 func TestUsageReportModelAvgUsesValidDurationSamples(t *testing.T) {
 	ov, _, db := newOverviewFixture(t)
-	ctx := context.Background()
+	ctx := tenantCtx()
 	now := time.Now()
 
 	must := func(err error) {

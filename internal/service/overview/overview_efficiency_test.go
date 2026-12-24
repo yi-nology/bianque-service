@@ -3,7 +3,6 @@
 package overview
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -62,7 +61,7 @@ func TestEfficiencyReportBucketsAndCaliber(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rep, err := ov.EfficiencyReport(context.Background(), 30, "day")
+	rep, err := ov.EfficiencyReport(tenantCtx(), 30, "day")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +96,7 @@ func TestEfficiencyReportBucketsAndCaliber(t *testing.T) {
 	}
 
 	// 周桶：today/yest 同 ISO 周，8 天前落上一周 ⇒ 2 桶
-	wrep, err := ov.EfficiencyReport(context.Background(), 30, "week")
+	wrep, err := ov.EfficiencyReport(tenantCtx(), 30, "week")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +109,7 @@ func TestEfficiencyReportBucketsAndCaliber(t *testing.T) {
 		}
 	}
 	// 月桶：8 天前跨月（12-03 − 8d = 11-25）⇒ 2 桶
-	mrep, err := ov.EfficiencyReport(context.Background(), 30, "month")
+	mrep, err := ov.EfficiencyReport(tenantCtx(), 30, "month")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +147,7 @@ func TestEfficiencyModeDistribution(t *testing.T) {
 	seed("m3", "deep", "auto", "low")
 	seed("m4", "", "", "")
 
-	rep, err := ov.EfficiencyReport(context.Background(), 30, "day")
+	rep, err := ov.EfficiencyReport(tenantCtx(), 30, "day")
 	if err != nil {
 		t.Fatal(err)
 	}

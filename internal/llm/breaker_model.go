@@ -36,7 +36,7 @@ import (
 var OnModelBreakerOpen func(modelName, lastErr string)
 
 // OnModelBreakerTransition 熔断**状态迁移**观测钩子（批次五百八十二，吃
-// concurrency v0.38.0 的 WithBreakerStateChangeHandler 红利，concurrency#351 上游已收）：
+// concurrency 结构化事件 WithBreakerStateChangeEvent 红利，concurrency#351/#376 上游已收）：
 // from/to ∈ closed|open|half-open，每次真实迁移恰一次、同步回调、from==to 不触发。
 //
 // 与 OnModelBreakerOpen 的分工：后者是「闭合→打开」的**业务告警**面（带 lastErr，
@@ -75,9 +75,9 @@ func newBreakerState(name string, trip int, cooldown time.Duration) *breakerStat
 	// 状态迁移钩子（批次五百八十二）：内核在状态机锁内逐次真实迁移回调一次
 	// （from==to 不触发），宿主无需轮询 State() 判转移。回调里只读包级变量 +
 	// 打点，不碰本 breaker（上游硬警告：反向调用会自锁死）。
-	opts = append(opts, breaker.WithBreakerStateChangeHandler(func(name string, from, to breaker.State) {
+	opts = append(opts, breaker.WithBreakerStateChangeEvent(func(ev breaker.StateChangeEvent) {
 		if OnModelBreakerTransition != nil {
-			OnModelBreakerTransition(name, from.String(), to.String())
+			OnModelBreakerTransition(ev.Meta.Name, ev.From.String(), ev.To.String())
 		}
 	}))
 	// NewBreaker 而非 GetBreaker：后者按 name 全局共享，会让同名模型的多个装饰器

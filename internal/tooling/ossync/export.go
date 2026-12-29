@@ -8,7 +8,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
+	"sync"
 
 	ekiterrors "github.com/oekit/pkg/errors"
 
@@ -18,6 +20,9 @@ import (
 // Export produces the sanitized export tree from the source repo HEAD:
 // git archive HEAD -> filter (exclude/include) -> rewrite -> line filters.
 func Export(sourceRepo string, pol *Policy) (map[string][]byte, error) {
+	if err := validateLineFilters(pol); err != nil {
+		return nil, err
+	}
 	cmd := exec.Command("git", "-C", sourceRepo, "archive", "HEAD")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -47,9 +52,30 @@ func Export(sourceRepo string, pol *Policy) (map[string][]byte, error) {
 		if !keepPath(name, pol) {
 			continue
 		}
-		tree[name] = rewriteContent(name, data, pol)
+		out, err := rewriteContent(name, data, pol)
+		if err != nil {
+			return nil, err
+		}
+		tree[name] = out
 	}
 	return tree, nil
+}
+
+// validateLineFilters fails fast on any invalid configured line filter regex
+// before export work starts, so a policy typo is a readable config error
+// instead of a runtime panic.
+func validateLineFilters(pol *Policy) error {
+	names := make([]string, 0, len(pol.LineFilters))
+	for name := range pol.LineFilters {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if _, err := lineRE(pol.LineFilters[name]); err != nil {
+			return ekiterrors.Wrapf(err, "line_filters[%s]", name)
+		}
+	}
+	return nil
 }
 
 // keepPath decides export membership: exclude globs drop paths, include
@@ -82,7 +108,7 @@ func pathHit(pattern, name string) bool {
 
 // rewriteContent applies the prefix rewrite pair and per-file line filters.
 // Only files whose extension is in the rewrite set get the prefix rewrite.
-func rewriteContent(name string, data []byte, pol *Policy) []byte {
+func rewriteContent(name string, data []byte, pol *Policy) ([]byte, error) {
 	out := data
 	if extInSet(name, pol.RewriteExtensions) {
 		for _, r := range pol.Rewrite {
@@ -90,16 +116,20 @@ func rewriteContent(name string, data []byte, pol *Policy) []byte {
 		}
 	}
 	if rx := pol.LineFilters[filepath.Base(name)]; rx != "" {
+		re, err := lineRE(rx)
+		if err != nil {
+			return nil, ekiterrors.Wrapf(err, "line_filters[%s]", filepath.Base(name))
+		}
 		var kept []string
 		for _, line := range strings.Split(string(out), "\n") {
-			if lineRE(rx).MatchString(line) {
+			if re.MatchString(line) {
 				continue
 			}
 			kept = append(kept, line)
 		}
 		out = []byte(strings.Join(kept, "\n"))
 	}
-	return out
+	return out, nil
 }
 
 // extInSet reports whether the file extension is in the rewrite set.
@@ -112,18 +142,24 @@ func extInSet(name string, exts []string) bool {
 	return false
 }
 
-// lineFilters cache: precompiled per policy load? Keep simple: per-call cache.
-var filterCache = map[string]*regexp.Regexp{}
+// filterCache caches successfully compiled line-filter regexes (guarded for
+// concurrent callers). Failed compiles are never cached: they return an error
+// naming the bad pattern.
+var filterCache = struct {
+	sync.Mutex
+	m map[string]*regexp.Regexp
+}{m: map[string]*regexp.Regexp{}}
 
-func lineRE(rx string) *regexp.Regexp {
-	if re, ok := filterCache[rx]; ok {
-		return re
+func lineRE(rx string) (*regexp.Regexp, error) {
+	filterCache.Lock()
+	defer filterCache.Unlock()
+	if re, ok := filterCache.m[rx]; ok {
+		return re, nil
 	}
 	re, err := regexp.Compile(rx)
 	if err != nil {
-		filterCache[rx] = nil
-		return nil
+		return nil, ekiterrors.Wrapf(err, "line filter %q: bad regex", rx)
 	}
-	filterCache[rx] = re
-	return re
+	filterCache.m[rx] = re
+	return re, nil
 }

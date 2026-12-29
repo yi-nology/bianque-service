@@ -97,8 +97,8 @@ func sqlTokens(sql string) []sqlTok {
 	return toks
 }
 
-// sqlWriteVerbs 顶层写动词（裸出现在深度 0 = 数据修改主句/CTE 主句/EXPLAIN
-// 执行体；函数调用形 INSERT()/REPLACE() 经 parenNext 豁免）。
+// sqlWriteVerbs 写动词（任意深度裸出现 = 数据修改主句/数据修改 CTE 子句/
+// EXPLAIN 执行体；函数调用形 INSERT()/REPLACE() 经 parenNext 豁免）。
 var sqlWriteVerbs = map[string]bool{
 	"INSERT": true, "UPDATE": true, "DELETE": true, "REPLACE": true, "MERGE": true,
 }
@@ -107,8 +107,9 @@ var sqlWriteVerbs = map[string]bool{
 //   - INTO OUTFILE/DUMPFILE：MySQL 服务端落盘；INTO TABLE：PG SELECT INTO 建表
 //     （任意深度；INTO @var 会话变量不拦）；
 //   - FOR UPDATE / FOR SHARE / LOCK IN SHARE MODE：行锁读（任意深度）；
-//   - 深度 0 裸写动词：EXPLAIN ANALYZE 真执行 DML、WITH 数据修改 CTE 等顶层
-//     形态（纯 SELECT 语句体内这些裸动词不可能合法出现）。
+//   - 任意深度裸写动词：EXPLAIN ANALYZE 真执行 DML、WITH 数据修改 CTE（写
+//     动词落在括号内 depth>=1，不能只扫 depth==0）等形态（纯只读语句体内这些
+//     裸动词不可能合法出现；函数调用形经 parenNext 豁免）。
 //
 // 返回 "" 放行，非空为拒绝原因。
 func sqlWriteScan(sql string) string {
@@ -139,7 +140,7 @@ func sqlWriteScan(sql string) string {
 		}
 	}
 	for _, t := range toks {
-		if t.depth == 0 && sqlWriteVerbs[t.word] && !t.parenNext {
+		if sqlWriteVerbs[t.word] && !t.parenNext {
 			return fmt.Sprintf("write verb %s rejected (data-modifying statement, CTE main clause, or EXPLAIN ANALYZE execution)", t.word)
 		}
 	}

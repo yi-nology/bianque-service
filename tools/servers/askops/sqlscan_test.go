@@ -28,6 +28,10 @@ func TestSqlWriteScan(t *testing.T) {
 		// PG 数据修改 CTE 的只读对照
 		"WITH x AS (SELECT 1) SELECT * FROM x",
 		"WITH RECURSIVE t(n) AS (VALUES (1) UNION ALL SELECT n+1 FROM t WHERE n < 100) SELECT sum(n) FROM t",
+		// 合法只读 CTE 任意深度都不应误拒
+		"WITH a AS (SELECT 1), b AS (SELECT 2) SELECT * FROM a, b",
+		"WITH a AS (SELECT * FROM (SELECT 1) s) SELECT * FROM a",
+		"SELECT * FROM (SELECT INSERT('a', 1, 2, 'b')) x",
 	}
 	for _, sql := range accepted {
 		if r := sqlWriteScan(sql); r != "" {
@@ -57,6 +61,15 @@ func TestSqlWriteScan(t *testing.T) {
 		"WITH x AS (SELECT 1) UPDATE t SET a=1":               "数据修改 CTE UPDATE",
 		"WITH x AS (SELECT 1) REPLACE INTO t SELECT * FROM x": "数据修改 CTE REPLACE",
 		"WITH x AS (SELECT 1) MERGE INTO t USING x ON (true)": "数据修改 CTE MERGE",
+		// PG 数据修改 CTE：写动词藏在括号内 depth>=1（旧实现只判 depth==0 会放行）
+		"WITH d AS (DELETE FROM users WHERE id = 1 RETURNING *) SELECT * FROM d":                                            "PG 数据修改 CTE DELETE（depth=1）",
+		"WITH u AS (UPDATE t SET a=1 RETURNING *) SELECT * FROM u":                                                          "PG 数据修改 CTE UPDATE（depth=1）",
+		"WITH i AS (INSERT INTO t VALUES (1) RETURNING *) SELECT * FROM i":                                                  "PG 数据修改 CTE INSERT（depth=1）",
+		"WITH a AS (SELECT 1), d AS (DELETE FROM t RETURNING *) SELECT * FROM a, d":                                         "多 CTE 中后置 DELETE（depth=1）",
+		"SELECT * FROM (WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d) s":                                           "子查询内数据修改 CTE DELETE（depth=2）",
+		"SELECT * FROM (SELECT (WITH d AS (DELETE FROM t WHERE (id IN (SELECT id FROM u)) RETURNING *) SELECT * FROM d)) x": "嵌套子查询数据修改 CTE（depth=3）",
+		"EXPLAIN ANALYZE WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d":                                             "EXPLAIN ANALYZE 包裹数据修改 CTE",
+		"WITH d AS (UPDATE t SET a = (SELECT max(x) FROM u) WHERE id = 1 RETURNING *) SELECT * FROM d":                      "UPDATE 叠嵌套子查询",
 		// 大小写/注释边界不豁免真语句
 		"select * from users into outfile '/tmp/x'": "小写 INTO OUTFILE",
 		"SELECT 1; DELETE FROM users":               "分号后写句（首词表不拦这里，示例语义完整性）",
